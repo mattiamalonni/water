@@ -8,9 +8,12 @@ Write-Host "exited: $($app.HasExited)"
 if ($app.HasExited) { Write-Host "exit code: $($app.ExitCode)" }
 $dir = Join-Path $env:APPDATA "water"
 if (Test-Path "$dir\water.log") { Write-Host "--- water.log"; Get-Content "$dir\water.log" }
-(New-Object -ComObject Shell.Application).MinimizeAll()
-Start-Sleep 2
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# A stray system dialog may be in front: dismiss it, then bring our window up.
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+Start-Sleep 1
+$null = (New-Object -ComObject WScript.Shell).AppActivate($app.Id)
+Start-Sleep 2
 $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
 [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
