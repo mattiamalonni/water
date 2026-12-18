@@ -97,6 +97,19 @@ fn main() {
         }
     }
 
+    // `water --write-dmg-background out.png [--unsigned]`: render the installer
+    // background (and out@2x.png) and exit (build step).
+    if let [_, flag, path, rest @ ..] = args.as_slice() {
+        if flag == "--write-dmg-background" {
+            let unsigned = rest.iter().any(|a| a == "--unsigned");
+            if let Err(err) = settings::write_dmg_background(path, unsigned) {
+                eprintln!("could not write background: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
+
     // One copy at a time; held until the process ends.
     let Some(_instance_lock) = instance::acquire() else {
         return;
@@ -115,6 +128,18 @@ fn main() {
         }),
     }))
     .unwrap();
+
+    // `water --write-screenshots dir`: render the settings tabs for the README
+    // (run it against a demo config, see scripts/screenshots.sh) and exit.
+    if let [_, flag, dir] = args.as_slice() {
+        if flag == "--write-screenshots" {
+            if let Err(err) = settings::write_screenshots(dir) {
+                eprintln!("could not write screenshots: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();

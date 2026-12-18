@@ -7,4 +7,43 @@ Thanks for looking! Water is a small native macOS app (Rust + AppKit). Before op
 3. Keep the UI on the existing grid (card padding 16, row height 40, 12 between cards) and use the single droplet from `src/icon.rs` for any artwork.
 4. New user-visible text goes into all languages.
 
-Handy self-checks are listed in the README (`WATER_SELFTEST`, `WATER_CHECK`).
+## Project layout
+
+| File | What it does |
+| --- | --- |
+| `src/main.rs` | Event loop, tray menu, timer, reminder logic |
+| `src/settings.rs` | The native settings window: tabs, chart, dialogs, and the build-time renderers (app icon, installer background, README screenshots) |
+| `src/history.rs` | Pure statistics: periods, streak, weekly summary |
+| `src/config.rs` | Persistence, quiet hours, login item |
+| `src/presence.rs` | Away / camera / calendar detection |
+| `src/notify.rs` | Notifications and banner actions (UserNotifications) |
+| `src/i18n.rs` | All strings, plural rules and date patterns for the 11 languages |
+| `src/icon.rs` | The one droplet shape used by the menu bar, the UI and the app icon |
+| `src/instance.rs` | One running copy at a time |
+
+## Scripts
+
+- `scripts/build-app.sh` — `Water.app` (ad-hoc signed, for your own Mac). Renders the app icon from the code.
+- `scripts/release.sh` — also the styled `dist/Water-<version>.dmg` (background drawn by the app, laid out by `scripts/dmg-settings.py`), a zip and `SHA256SUMS`.
+- `scripts/screenshots.sh` — regenerates `docs/` (README pictures and icon) from a throw-away demo config; your own data is never used.
+
+### Signing and notarization
+
+Unsigned by default. To distribute to other people:
+
+```bash
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+NOTARY_PROFILE=water-notary \
+./scripts/release.sh
+```
+
+`NOTARY_PROFILE` is a keychain profile created once with `xcrun notarytool store-credentials water-notary --apple-id <id> --team-id <TEAMID>`. Pushing a tag like `v0.2.0` also builds a draft GitHub release (unsigned) through `.github/workflows/release.yml`.
+
+### Self-checks
+
+They only print to stderr:
+
+- `WATER_SELFTEST=1 Water.app/Contents/MacOS/water` walks through pause, reminder outcomes, undo, away handling and the weekly summary.
+- `WATER_CHECK=banner` shows a reminder every 20 s so you can press its buttons; `WATER_CHECK=presence` logs away / camera / meeting state.
+
+The binary is Apple silicon only unless you install the other Rust target (`rustup target add x86_64-apple-darwin`) and build both.

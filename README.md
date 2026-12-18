@@ -1,57 +1,84 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" alt="Water icon">
+
 # Water
 
-A tiny native macOS menu bar app that reminds you to drink water. Written in Rust with plain AppKit — no webview, no network, no accounts. Everything stays on your Mac.
+**A tiny menu bar app that gently reminds you to drink water.**<br>
+Native macOS, written in Rust. No network, no accounts, no tracking.
 
-[Italiano](README.it.md)
+[![Release](https://img.shields.io/github/v/release/mattiamalonni/water?color=2f7de1&label=release)](https://github.com/mattiamalonni/water/releases/latest)
+[![macOS](https://img.shields.io/badge/macOS-13%2B-2f7de1)](#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2f7de1)](LICENSE)
+[![CI](https://github.com/mattiamalonni/water/actions/workflows/ci.yml/badge.svg)](https://github.com/mattiamalonni/water/actions/workflows/ci.yml)
+
+[**Download**](https://github.com/mattiamalonni/water/releases/latest) · [Features](#features) · [Privacy](#privacy) · [Build](#build-from-source)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reminders-dark.png">
+  <img src="docs/screenshots/reminders-light.png" width="270" alt="Reminders tab: daily goal, quiet hours, skip rules">
+</picture>
+&nbsp;
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/history-dark.png">
+  <img src="docs/screenshots/history-light.png" width="270" alt="History tab: stacked chart of glasses, snoozes and dismissals">
+</picture>
+&nbsp;
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png">
+  <img src="docs/screenshots/settings-light.png" width="270" alt="Settings tab: frequency, general options, notifications">
+</picture>
+
+</div>
 
 ## Features
 
-- **Reminders** every few minutes, with quick actions on the banner: *I drank*, *snooze 5 min*, *dismiss*.
-- **Quiet hours**: several time ranges, per weekday, overnight ranges supported.
-- **Smart skipping**: hold reminders back while you are away (screen locked or idle) or in a meeting (camera on, or a calendar event with other people). One reminder arrives when you are back.
+**A reminder that respects you**
+
+- Reminders at the interval you choose, with buttons right on the banner: *I drank*, *snooze*, *dismiss*.
+- **Quiet hours**, as many as you need, per weekday, overnight ranges included.
+- **Skips by itself** while you are away (screen locked or idle) or in a meeting (camera on, or a calendar event with other people), then sends a single reminder when you are back.
 - **Pause** from the menu: 1 hour, 2 hours, until tomorrow, or until you resume.
-- **Daily goal** with a filling droplet, a streak, optional "stop reminders once the goal is met" and a Sunday weekly summary.
-- **History**: week / month / year stacked chart of glasses, snoozes and dismissals; hover for numbers, click a day to correct it.
-- **Menu bar** icon with count, progress (`3/8`) or just the droplet; optional Dock icon.
-- Undo the last glass, eleven languages (English, Italian, French, German, Spanish, Portuguese, Dutch, Polish, Russian, Japanese, Simplified Chinese), VoiceOver labels.
+
+**Your numbers, at a glance**
+
+- A **daily goal** with a droplet that fills up as you drink, a streak, and a Sunday weekly summary.
+- A **history** with a week / month / year stacked chart of glasses, snoozes and dismissals. Hover for the numbers, click a day to correct it.
+- The menu bar shows the count, the progress (`5/8`) or just the droplet. Undo the last glass if you clicked too fast.
+
+**Feels at home on a Mac**
+
+- Plain AppKit, no webview: it launches instantly and sips resources.
+- Light and dark mode, VoiceOver labels, an optional Dock icon.
+- **11 languages**: English, Italian, French, German, Spanish, Portuguese, Dutch, Polish, Russian, Japanese, Simplified Chinese.
 
 ## Install
 
-Requires **macOS 13 or later** (Apple silicon; see *Build* for Intel).
+Water needs **macOS 13 or later** (Apple silicon).
 
-1. Download `Water-<version>.dmg` from the [releases page](https://github.com/mattiamalonni/water/releases).
-2. Drag **Water** to *Applications* and open it.
-3. Allow notifications when macOS asks. If you missed it: System Settings → Notifications → Water.
+1. Download `Water-<version>.dmg` from the [latest release](https://github.com/mattiamalonni/water/releases/latest).
+2. Drag **Water** onto *Applications* and open it.
+3. Allow notifications when macOS asks. If you missed it: *System Settings → Notifications → Water*.
 
-Builds that are not signed with a Developer ID are blocked by Gatekeeper the first time: right-click the app → *Open*.
+> [!NOTE]
+> The app is not notarized yet, so macOS asks for confirmation the first time: right-click **Water → Open**.
 
-## Build
+## Privacy
+
+Water has no network code at all. Your settings and history live in one JSON file on your Mac (`~/Library/Application Support/water/config.json`); *History → Erase all history* removes them. The optional "skip during meetings" feature only checks whether a camera is running and whether a calendar event with other people is happening now. Details in [PRIVACY.md](PRIVACY.md).
+
+## Build from source
 
 ```bash
-./scripts/build-app.sh        # creates Water.app (ad-hoc signed, for your own Mac)
-./scripts/release.sh          # also creates dist/Water-<version>.dmg, .zip and SHA256SUMS
-cargo test --release          # unit tests
+./scripts/build-app.sh      # Water.app, signed for your own Mac
+./scripts/release.sh        # also dist/Water-<version>.dmg, .zip and SHA256SUMS
+cargo test --release        # unit tests
 ```
 
-Signing and notarization for distribution are described at the top of `scripts/release.sh`. The binary is Apple silicon only unless you install the other Rust target (`rustup target add x86_64-apple-darwin`) and build both.
+You need a recent Rust toolchain and the Xcode command line tools. Signing, notarization and the project layout are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Handy self-checks (they only print to stderr):
+## License
 
-- `WATER_SELFTEST=1 Water.app/Contents/MacOS/water` walks through pause, reminder outcomes, undo, away handling and the weekly summary.
-- `WATER_CHECK=banner` shows a reminder every 20 s so you can press its buttons; `WATER_CHECK=presence` logs away / camera / meeting state.
-
-## Layout
-
-- `src/main.rs` — event loop, tray menu, timer, reminder logic.
-- `src/settings.rs` — the native settings window (tabs, chart, dialogs).
-- `src/history.rs` — pure statistics (periods, streak, weekly summary).
-- `src/config.rs` — persistence, quiet hours, login item.
-- `src/presence.rs` — away / camera / calendar detection.
-- `src/notify.rs` — notifications and banner actions (UserNotifications).
-- `src/i18n.rs` — all strings and the six translations.
-- `src/icon.rs` — the single droplet shape used by the menu bar, UI and app icon.
-- `src/instance.rs` — one copy at a time.
-
-## Privacy and license
-
-See [PRIVACY.md](PRIVACY.md). Released under the [MIT License](LICENSE).
+[MIT](LICENSE) © mattiamalonni
