@@ -3,8 +3,8 @@
 //! toasts and the second-launch listener talk to it through `crate::emit`.
 
 use crate::{config, i18n, notify, settings, UserEvent};
-use std::cell::RefCell;
-use windows::System::{DispatcherQueue, DispatcherQueueHandler};
+use std::{cell::RefCell, collections::VecDeque, sync::Mutex};
+use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetTimer};
 use windows_reactor::*;
 
 #[derive(Clone)]
@@ -20,29 +20,27 @@ thread_local! {
     static SENDER: RefCell<Option<LocalSender<Msg>>> = const { RefCell::new(None) };
 }
 
-/// The UI thread's dispatcher can be called from anywhere.
-struct SharedQueue(DispatcherQueue);
-unsafe impl Send for SharedQueue {}
-unsafe impl Sync for SharedQueue {}
+/// Events waiting for the UI thread. Other threads push; a thread timer on the
+/// UI thread (every 200 ms, plenty for toast buttons) delivers them.
+static QUEUE: Mutex<VecDeque<UserEvent>> = Mutex::new(VecDeque::new());
+
+unsafe extern "system" fn deliver(_: HWND, _: u32, _: usize, _: u32) {
+    let events: Vec<UserEvent> = QUEUE.lock().unwrap().drain(..).collect();
+    SENDER.with(|sender| {
+        if let Some(sender) = sender.borrow().as_ref() {
+            for event in events {
+                let _ = sender.send(Msg::Event(event));
+            }
+        }
+    });
+}
 
 /// From now on `crate::emit` hands its events to the UI thread.
 fn connect_events() {
-    let Ok(queue) = DispatcherQueue::GetForCurrentThread() else {
-        crate::win_log("no dispatcher queue on the UI thread");
-        return;
-    };
-    let queue = SharedQueue(queue);
-    let _ = crate::SINK.set(Box::new(move |event| {
-        let handler = DispatcherQueueHandler::new(move || {
-            SENDER.with(|sender| {
-                if let Some(sender) = sender.borrow().as_ref() {
-                    let _ = sender.send(Msg::Event(event.clone()));
-                }
-            });
-            Ok(())
-        });
-        let _ = queue.0.TryEnqueue(&handler);
-    }));
+    let _ = crate::SINK.set(Box::new(|event| QUEUE.lock().unwrap().push_back(event)));
+    // A timer without a window belongs to this thread and runs inside the
+    // message loop WinUI is about to pump.
+    unsafe { SetTimer(None, 0, 200, Some(deliver)) };
 }
 
 /// Where the icon file lives: WinUI wants a path, so the embedded copy is

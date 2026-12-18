@@ -30,7 +30,7 @@ sys-locale = "0.3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 tauri-winrt-notification = "0.8"
 winreg = "0.55"
-windows = { version = "0.62", features = ["Foundation", "System", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 # WinUI 3 from Rust: the settings window and the tray icon (src/win/).
 windows-reactor = "0.101"
 

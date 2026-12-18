@@ -96,6 +96,7 @@ pub struct SettingsWindow {
     welcome: bool,
     copied: bool,
     timer: Option<ComponentTimer>,
+    created: std::time::Instant,
 }
 
 impl Component for SettingsWindow {
@@ -119,6 +120,7 @@ impl Component for SettingsWindow {
             welcome: WELCOME.swap(false, Ordering::SeqCst),
             copied: false,
             timer: Some(context.set_timeout(Duration::from_secs(1), Message::Tick)),
+            created: std::time::Instant::now(),
         }
     }
 
@@ -129,6 +131,9 @@ impl Component for SettingsWindow {
                 self.copied = false;
                 self.timer = Some(context.set_timeout(Duration::from_secs(1), Message::Tick));
             }
+            // The tab bar reports its first item as selected when it appears,
+            // which would undo a tab chosen at start (the CI screenshots).
+            Message::Tab(_) if self.tab != Tab::Settings && self.created.elapsed() < Duration::from_millis(600) => {}
             Message::Tab(text) => {
                 let text = text.as_deref().unwrap_or_default();
                 self.tab = if text == s.tab_reminders {
@@ -878,7 +883,7 @@ impl SettingsWindow {
             .margin(Thickness::new(0.0, 12.0, 0.0, 0.0))
             .content(StackPanel::new().spacing(6.0).children((
                 text(s.welcome_title).font_weight(FontWeight::SEMI_BOLD),
-                text(s.welcome_body).text_wrapping(TextWrapping::Wrap),
+                text(s.welcome_body_win).text_wrapping(TextWrapping::Wrap),
                 Button::new().content(s.welcome_ok).on_click(context.message(Message::CloseWelcome)),
             )))
             .into()
