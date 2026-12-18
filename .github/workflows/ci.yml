@@ -36,6 +36,12 @@ jobs:
           # A second launch asks the first to open its settings window.
           Start-Process $exe | Out-Null
           Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $bmp.Save("dist\settings-screen.png")
           $alive = -not $app.HasExited
           $dir = Join-Path $env:APPDATA "water"
           Get-ChildItem $dir | Format-Table Name, Length

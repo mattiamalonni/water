@@ -69,6 +69,7 @@ fn run() {
         // DirectX through wgpu works on any PC (even in a VM: software WARP);
         // plain OpenGL is missing on many Windows machines.
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: wgpu_options(),
         event_loop_builder: Some(Box::new(|builder| {
             builder.with_any_thread(true);
         })),
@@ -89,6 +90,29 @@ fn run() {
     // The event loop can't be created twice, so after a failure there is no
     // point in trying again: stay "started" and let `show` do nothing.
     *CTX.lock().unwrap() = None;
+}
+
+/// Take the best graphics adapter, but accept a software one (Windows' own
+/// "WARP", used in virtual machines) rather than giving up.
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::wgpu::DeviceType;
+    let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _surface| {
+            adapters
+                .iter()
+                .max_by_key(|a| match a.get_info().device_type {
+                    DeviceType::DiscreteGpu => 4,
+                    DeviceType::IntegratedGpu => 3,
+                    DeviceType::VirtualGpu => 2,
+                    DeviceType::Other => 1,
+                    DeviceType::Cpu => 0,
+                })
+                .cloned()
+                .ok_or_else(|| "no graphics adapter found".to_string())
+        }));
+    }
+    options
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
