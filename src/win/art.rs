@@ -211,7 +211,7 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
 
     // The droplet, centred, filled to today's progress.
     let size = 76.0;
-    let (x0, y0) = (w / 2.0 - size / 2.0, 14.0);
+    let (x0, y0) = (w / 2.0 - size / 2.0, 22.0);
     let outline: Vec<P> = icon::polygon()
         .iter()
         .map(|&(ux, uy)| ((x0 + ux as f32 * size) * S, (y0 + (1.0 - uy as f32) * size) * S))

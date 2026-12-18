@@ -942,7 +942,7 @@ impl SettingsWindow {
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .margin(Thickness::new(0.0, 8.0, 0.0, 0.0))
                 .into(),
-            text(s.about_tagline)
+            text(s.about_tagline_win)
                 .opacity(0.7)
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .margin(Thickness::new(0.0, 2.0, 0.0, 16.0))
@@ -963,7 +963,7 @@ impl SettingsWindow {
                         .content(if self.copied { s.about_copied } else { s.about_copy })
                         .on_click(context.message(Message::CopyDiagnostics)),
                 ),
-                row(s.about_data, Button::new().content(s.about_reveal).on_click(context.message(Message::ShowData))),
+                row(s.about_data, Button::new().content(s.about_reveal_win).on_click(context.message(Message::ShowData))),
             ]),
             text(format!("{} · github.com/mattiamalonni/water", s.about_license))
                 .font_size(11.0)
