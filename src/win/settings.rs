@@ -4,6 +4,7 @@
 //! after it was closed builds a fresh component.
 
 use crate::{
+    art,
     config::{self, Config, QuietSlot},
     history::{self, Period},
     i18n, store, APP,
@@ -58,6 +59,8 @@ struct Edit {
 #[derive(Clone)]
 pub enum Message {
     Tab(Option<String>),
+    HeaderClick(bool),
+    PokeDrop,
     Tick,
     Interval(f64),
     Language(Option<usize>),
@@ -111,7 +114,7 @@ impl Component for SettingsWindow {
             confirm_reset: false,
             welcome: WELCOME.swap(false, Ordering::SeqCst),
             copied: false,
-            timer: Some(context.set_timeout(Duration::from_secs(1), Message::Tick)),
+            timer: Some(context.set_timeout(frame_delay(), Message::Tick)),
         }
     }
 
@@ -120,7 +123,21 @@ impl Component for SettingsWindow {
         match message {
             Message::Tick => {
                 self.copied = false;
-                self.timer = Some(context.set_timeout(Duration::from_secs(1), Message::Tick));
+                self.timer = Some(context.set_timeout(frame_delay(), Message::Tick));
+            }
+            Message::HeaderClick(alt) => {
+                if alt {
+                    crate::season::secret_click(true);
+                } else if crate::season::is_season() && !crate::season::reduced_motion() {
+                    crate::season::flurry();
+                }
+            }
+            Message::PokeDrop => {
+                if crate::season::poke_clicked() {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK);
+                    }
+                }
             }
             Message::Tab(text) => {
                 let text = text.as_deref().unwrap_or_default();
@@ -302,7 +319,7 @@ impl Component for SettingsWindow {
             Tab::Settings => 640.0,
             Tab::Reminders => 650.0,
             Tab::History => 700.0,
-            Tab::About => 560.0,
+            Tab::About => 640.0,
         } + if self.welcome { 130.0 } else { 0.0 };
         context.window_visuals(
             WindowVisuals::new()
@@ -344,7 +361,7 @@ impl Component for SettingsWindow {
 
         let root = Grid::new()
             .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
-            .children((header(), tabs, page));
+            .children((header(context), tabs, page));
 
         let edit_dialog = self.edit_dialog(context);
         let reset_dialog = ContentDialog::new()
@@ -453,7 +470,7 @@ fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
 
 /// The banner: the droplet filled to today's progress over soft waves, with the
 /// caption and the streak on top.
-fn header() -> View {
+fn header(context: &mut ViewContext<SettingsWindow>) -> View {
     let s = i18n::t();
     let (glasses, goal) = APP
         .get()
@@ -463,7 +480,7 @@ fn header() -> View {
         })
         .unwrap_or((0, 8));
     let picture = Image::new()
-        .source_data(EncodedImage::new(banner::render(glasses, goal)))
+        .source_data(EncodedImage::new(art::banner(glasses, goal, !crate::season::reduced_motion())))
         .stretch(Stretch::Fill)
         .width(WIDTH)
         .height(HEADER_H);
@@ -483,7 +500,14 @@ fn header() -> View {
                 .foreground(Color::argb(220, 255, 255, 255))
                 .horizontal_alignment(HorizontalAlignment::Center),
         ));
-    Grid::new().grid_row(0).children((picture, caption)).into()
+    Border::new()
+        .grid_row(0)
+        .background(Color::argb(1, 0, 0, 0))
+        .on_pointer_pressed(context.callback(|e: PointerEventInfo| {
+            Message::HeaderClick(e.modifiers.contains(InputModifiers::ALT))
+        }))
+        .content(Grid::new().children((picture, caption)))
+        .into()
 }
 
 fn streak_text() -> String {
@@ -502,6 +526,14 @@ fn streak_text() -> String {
 // ---------- Settings tab ----------
 
 /// "Automatic" and every language, in the order of the pop-up on the Mac.
+/// How long until the next redraw: fast while something moves in the banner.
+fn frame_delay() -> Duration {
+    let moving = (crate::season::is_season() && !crate::season::reduced_motion())
+        || crate::season::cool_time().is_some()
+        || crate::season::jelly_scale().is_some();
+    Duration::from_millis(if moving { 50 } else { 1000 })
+}
+
 fn language_codes() -> Vec<&'static str> {
     i18n::menu_entries()
         .into_iter()
@@ -890,12 +922,25 @@ impl SettingsWindow {
     fn about_tab(&self, context: &mut ViewContext<Self>) -> Vec<View> {
         let s = i18n::t();
         let repo = "https://github.com/mattiamalonni/water";
+        let (sx, sy) = crate::season::jelly_scale().map_or((1.0, 1.0), |(x, y)| (x as f32, y as f32));
+        let droplet = Border::new()
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .margin(Thickness::new(0.0, 16.0, 0.0, 0.0))
+            .background(Color::argb(1, 0, 0, 0))
+            .on_pointer_pressed(context.callback(|_: PointerEventInfo| Message::PokeDrop))
+            .content(
+                Image::new()
+                    .source_data(EncodedImage::new(art::about_drop(sx, sy)))
+                    .width(art::ABOUT_SIZE as f64)
+                    .height(art::ABOUT_SIZE as f64),
+            );
         vec![
+            droplet.into(),
             text("Water")
                 .font_size(24.0)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .horizontal_alignment(HorizontalAlignment::Center)
-                .margin(Thickness::new(0.0, 20.0, 0.0, 0.0))
+                .margin(Thickness::new(0.0, 8.0, 0.0, 0.0))
                 .into(),
             text(s.about_tagline)
                 .opacity(0.7)
@@ -951,133 +996,4 @@ fn diagnostics_text() -> String {
         lines.push(format!("days with data: {}", store::global().lock().unwrap().day_count()));
     }
     lines.join("\n")
-}
-
-/// The banner picture, drawn in software (no drawing API for a gradient with a
-/// partly filled droplet in the UI toolkit) and handed over as a BMP.
-mod banner {
-    use crate::icon;
-
-    const W: usize = 840;
-    const H: usize = 340;
-
-    fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-    }
-
-    fn blend(px: &mut [f32; 3], color: [f32; 3], alpha: f32) {
-        *px = mix(*px, color, alpha);
-    }
-
-    /// Is `(x, y)` inside the polygon (even-odd rule)?
-    fn inside(polygon: &[(f32, f32)], x: f32, y: f32) -> bool {
-        let mut inside = false;
-        let mut j = polygon.len() - 1;
-        for i in 0..polygon.len() {
-            let (xi, yi) = polygon[i];
-            let (xj, yj) = polygon[j];
-            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-                inside = !inside;
-            }
-            j = i;
-        }
-        inside
-    }
-
-    pub fn render(glasses: u32, goal: u32) -> Vec<u8> {
-        let (top, bottom) = ([0.36, 0.67, 1.0], [0.16, 0.37, 0.84]);
-        let mut pixels = vec![[0f32; 3]; W * H];
-        for y in 0..H {
-            let row = mix(top, bottom, y as f32 / H as f32);
-            for x in 0..W {
-                pixels[y * W + x] = row;
-            }
-        }
-
-        // Soft waves along the bottom.
-        let white = [1.0, 1.0, 1.0];
-        for (k, (amp, lift, alpha, phase)) in [(8.0f32, 30.0f32, 0.09f32, 0.0f32), (6.0, 20.0, 0.09, 2.0), (5.0, 12.0, 0.12, 4.0)]
-            .into_iter()
-            .enumerate()
-        {
-            for x in 0..W {
-                let t = x as f32 / W as f32;
-                let wave = H as f32 - lift + amp * (t * 6.0 + phase + k as f32).sin();
-                for y in (wave.max(0.0) as usize)..H {
-                    blend(&mut pixels[y * W + x], white, alpha);
-                }
-            }
-        }
-
-        // The droplet, centred, filled to today's progress.
-        let size = 152.0f32; // 76 points at 2x
-        let (left, base) = (W as f32 / 2.0 - size / 2.0, 28.0 + size);
-        let outline: Vec<(f32, f32)> = icon::polygon()
-            .iter()
-            .map(|&(ux, uy)| (left + ux as f32 * size, base - uy as f32 * size))
-            .collect();
-        let center = (left + size / 2.0, base - size * 0.45);
-        let inner: Vec<(f32, f32)> = outline
-            .iter()
-            .map(|&(x, y)| (center.0 + (x - center.0) * 0.955, center.1 + (y - center.1) * 0.955))
-            .collect();
-        let progress = (glasses as f32 / goal.max(1) as f32).clamp(0.0, 1.0);
-        let level = base - size * (0.02 + 0.8 * progress);
-        let (x0, x1) = (left as usize, (left + size) as usize + 1);
-        let (y0, y1) = ((base - size) as usize, base as usize + 1);
-        for y in y0..y1.min(H) {
-            for x in x0..x1.min(W) {
-                let mut hits = [0u8; 2];
-                for sy in 0..2 {
-                    for sx in 0..2 {
-                        let (px, py) = (x as f32 + 0.25 + 0.5 * sx as f32, y as f32 + 0.25 + 0.5 * sy as f32);
-                        if inside(&outline, px, py) {
-                            hits[0] += 1;
-                            if inside(&inner, px, py) {
-                                hits[1] += 1;
-                            }
-                        }
-                    }
-                }
-                if hits[0] == 0 {
-                    continue;
-                }
-                let coverage = hits[0] as f32 / 4.0;
-                let core = hits[1] as f32 / 4.0;
-                let water = (y as f32) >= level;
-                let px = &mut pixels[y * W + x];
-                blend(px, white, 0.27 * core * coverage.min(1.0));
-                if water {
-                    blend(px, white, 0.62 * core);
-                }
-                // The outline: covered but not in the shrunk copy.
-                blend(px, white, 0.85 * (coverage - core).max(0.0));
-            }
-        }
-
-        // 24-bit BMP, rows bottom-up, each padded to four bytes.
-        let row_bytes = (W * 3).div_ceil(4) * 4;
-        let data_len = row_bytes * H;
-        let mut bmp = Vec::with_capacity(54 + data_len);
-        bmp.extend_from_slice(b"BM");
-        bmp.extend_from_slice(&((54 + data_len) as u32).to_le_bytes());
-        bmp.extend_from_slice(&[0; 4]);
-        bmp.extend_from_slice(&54u32.to_le_bytes());
-        bmp.extend_from_slice(&40u32.to_le_bytes());
-        bmp.extend_from_slice(&(W as i32).to_le_bytes());
-        bmp.extend_from_slice(&(H as i32).to_le_bytes());
-        bmp.extend_from_slice(&1u16.to_le_bytes());
-        bmp.extend_from_slice(&24u16.to_le_bytes());
-        bmp.extend_from_slice(&[0; 4]);
-        bmp.extend_from_slice(&(data_len as u32).to_le_bytes());
-        bmp.extend_from_slice(&[0; 16]);
-        for y in (0..H).rev() {
-            for x in 0..W {
-                let [r, g, b] = pixels[y * W + x];
-                bmp.extend_from_slice(&[(b * 255.0) as u8, (g * 255.0) as u8, (r * 255.0) as u8]);
-            }
-            bmp.extend(std::iter::repeat_n(0, row_bytes - W * 3));
-        }
-        bmp
-    }
 }
