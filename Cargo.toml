@@ -28,7 +28,7 @@ sys-locale = "0.3"
 [target.'cfg(windows)'.dependencies]
 # The system has no SQLite on Windows, so ship it inside the executable.
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts"] }
 winit = "0.30"
 tauri-winrt-notification = "0.8"
 winreg = "0.55"

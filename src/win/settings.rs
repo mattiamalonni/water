@@ -66,6 +66,9 @@ fn run() {
             .with_inner_size([WIDTH, 700.0])
             .with_resizable(false)
             .with_maximize_button(false),
+        // DirectX through wgpu works on any PC (even in a VM: software WARP);
+        // plain OpenGL is missing on many Windows machines.
+        renderer: eframe::Renderer::Wgpu,
         event_loop_builder: Some(Box::new(|builder| {
             builder.with_any_thread(true);
         })),
@@ -83,7 +86,8 @@ fn run() {
         // No console on Windows: leave a note next to the config instead.
         crate::win_log(&format!("settings window failed: {err}"));
     }
-    STARTED.store(false, Ordering::SeqCst);
+    // The event loop can't be created twice, so after a failure there is no
+    // point in trying again: stay "started" and let `show` do nothing.
     *CTX.lock().unwrap() = None;
 }
 
