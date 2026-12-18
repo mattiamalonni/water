@@ -30,6 +30,10 @@ jobs:
       - name: Smoke test (start, open the settings, look for errors)
         shell: pwsh
         run: ./scripts/ci-smoke.ps1
+      - name: WinUI experiment
+        shell: pwsh
+        continue-on-error: true
+        run: ./scripts/ci-winui-probe.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: Water-windows

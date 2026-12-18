@@ -36,6 +36,9 @@ mod presence;
 #[cfg(windows)]
 #[path = "win/settings.rs"]
 mod settings;
+#[cfg(windows)]
+#[path = "win/winui_probe.rs"]
+mod winui_probe;
 
 use config::{Config, SNOOZE_SECS};
 #[cfg(target_os = "macos")]
@@ -123,6 +126,12 @@ fn main() {
     if let Some(code) = build_tool(&args) {
         std::process::exit(code);
     }
+    #[cfg(windows)]
+    if std::env::var_os("WATER_WINUI_PROBE").is_some() {
+        winui_probe::run();
+        return;
+    }
+
     // One copy at a time; held until the process ends.
     let Some(_instance_lock) = instance::acquire() else {
         return;

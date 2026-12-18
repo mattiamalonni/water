@@ -35,9 +35,12 @@ winit = "0.30"
 tauri-winrt-notification = "0.8"
 winreg = "0.55"
 windows = { version = "0.62", features = ["Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse"] }
+# WinUI 3 from Rust (experiment: see src/win/winui_probe.rs).
+windows-reactor = "0.101"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+windows-reactor-setup = "0.101"
 
 [features]
 # `cargo run --features egui-preview` with WATER_EGUI_PREVIEW=1 opens the Windows

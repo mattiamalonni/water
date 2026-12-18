@@ -11,5 +11,7 @@ fn main() {
         if let Err(err) = resource.compile() {
             println!("cargo:warning=could not embed the Windows icon: {err}");
         }
+        // Ship the Windows App Runtime next to the exe so WinUI needs no install.
+        windows_reactor_setup::as_self_contained();
     }
 }
