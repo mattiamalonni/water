@@ -27,6 +27,21 @@ jobs:
         run: cargo test --release
       - name: Build, package
         run: ./scripts/release-windows.ps1
+      - name: Smoke test (start, open the settings, look for errors)
+        shell: pwsh
+        run: |
+          $exe = "target\release\water.exe"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 8
+          # A second launch asks the first to open its settings window.
+          Start-Process $exe | Out-Null
+          Start-Sleep 12
+          $alive = -not $app.HasExited
+          $dir = Join-Path $env:APPDATA "water"
+          Get-ChildItem $dir | Format-Table Name, Length
+          if (Test-Path "$dir\water.log") { Write-Host "--- water.log"; Get-Content "$dir\water.log" }
+          Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+          if (-not $alive) { throw "water.exe exited on its own" }
       - uses: actions/upload-artifact@v7
         with:
           name: Water-windows

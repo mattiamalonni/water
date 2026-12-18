@@ -1,6 +1,9 @@
 // No console window next to the tray icon on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+// Platform-specific modules leave some helpers unused on the other system.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 mod config;
 mod history;
 mod i18n;
@@ -111,6 +114,7 @@ pub static APP: OnceLock<Arc<AppState>> = OnceLock::new();
 static PROXY: OnceLock<EventLoopProxy<UserEvent>> = OnceLock::new();
 
 fn main() {
+    #[cfg(target_os = "macos")]
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
     if let Some(code) = build_tool(&args) {
@@ -647,6 +651,17 @@ fn keep_timer_accurate() {
     );
     // Held for the lifetime of the process.
     std::mem::forget(activity);
+}
+
+/// Windows apps have no console: problems are appended to `water.log` next to
+/// the config instead.
+#[cfg(windows)]
+pub fn win_log(message: &str) {
+    use std::io::Write;
+    let path = Config::path().with_file_name("water.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{message}");
+    }
 }
 
 /// Printed to stderr only when WATER_SELFTEST is set.
