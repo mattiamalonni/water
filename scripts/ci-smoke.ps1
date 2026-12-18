@@ -48,7 +48,7 @@ $demo = @{
     quiet_hours = @(@{ start = 1320; end = 420; days = 31 })
     history = $history; snoozes = $snoozes; dismissals = $dismissals
 }
-$demo | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $configDir "config.json") -Encoding UTF8
+$demo | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $configDir "config.json") -Encoding ASCII
 Remove-Item (Join-Path $configDir "history.sqlite*") -ErrorAction SilentlyContinue
 
 $env:WATER_OPEN_SETTINGS = "1"
