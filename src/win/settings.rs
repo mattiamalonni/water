@@ -96,7 +96,6 @@ pub struct SettingsWindow {
     welcome: bool,
     copied: bool,
     timer: Option<ComponentTimer>,
-    created: std::time::Instant,
 }
 
 impl Component for SettingsWindow {
@@ -104,15 +103,8 @@ impl Component for SettingsWindow {
     type Message = Message;
 
     fn create(_input: &(), context: &ComponentContext<Self>) -> Self {
-        // For the CI screenshots: start on the tab named in WATER_TAB.
-        let tab = match std::env::var("WATER_TAB").as_deref() {
-            Ok("reminders") => Tab::Reminders,
-            Ok("history") => Tab::History,
-            Ok("about") => Tab::About,
-            _ => Tab::Settings,
-        };
         Self {
-            tab,
+            tab: Tab::Settings,
             period: Period::Week,
             offset: 0,
             edit: None,
@@ -120,7 +112,6 @@ impl Component for SettingsWindow {
             welcome: WELCOME.swap(false, Ordering::SeqCst),
             copied: false,
             timer: Some(context.set_timeout(Duration::from_secs(1), Message::Tick)),
-            created: std::time::Instant::now(),
         }
     }
 
@@ -131,9 +122,6 @@ impl Component for SettingsWindow {
                 self.copied = false;
                 self.timer = Some(context.set_timeout(Duration::from_secs(1), Message::Tick));
             }
-            // The tab bar reports its first item as selected when it appears,
-            // which would undo a tab chosen at start (the CI screenshots).
-            Message::Tab(_) if self.tab != Tab::Settings && self.created.elapsed() < Duration::from_millis(600) => {}
             Message::Tab(text) => {
                 let text = text.as_deref().unwrap_or_default();
                 self.tab = if text == s.tab_reminders {

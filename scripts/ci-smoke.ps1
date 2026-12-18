@@ -1,36 +1,59 @@
-# CI smoke test for the Windows build: start water.exe once per settings tab,
-# open the settings straight away (WATER_OPEN_SETTINGS) on that tab (WATER_TAB),
-# and take a screenshot of the screen each time (dist\win-<tab>.png).
+# CI smoke test for the Windows build: open the settings (WATER_OPEN_SETTINGS),
+# click through the four tabs with UI Automation (so the callbacks are exercised
+# for real) and take a screenshot of the screen on each (dist\win-<tab>.png).
+# Run with Windows PowerShell (powershell.exe): it has the UI Automation assemblies.
 $ErrorActionPreference = "Continue"
 New-Item -ItemType Directory -Force dist | Out-Null
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$exe = "target\release\water.exe"
-$failed = $false
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 
-foreach ($tab in @("settings", "reminders", "history", "about")) {
-    $env:WATER_OPEN_SETTINGS = "1"
-    $env:WATER_TAB = $tab
-    $app = Start-Process $exe -PassThru
-    Start-Sleep 14
-    if ($app.HasExited) {
-        Write-Host "water.exe exited by itself on tab $tab (code $($app.ExitCode))"
-        $failed = $true
-        continue
+function Find-Window($processId) {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $processId)
+    return $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
+}
+
+function Select-Tab($window, $name) {
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $item = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    if ($null -eq $item) { Write-Host "tab '$name' not found"; return $false }
+    try {
+        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    } catch {
+        try { $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        catch { Write-Host "could not select '$name': $_"; return $false }
     }
-    # A stray system dialog may be in front: dismiss it, then bring our window up.
-    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-    Start-Sleep 1
-    $null = (New-Object -ComObject WScript.Shell).AppActivate($app.Id)
-    Start-Sleep 2
+    return $true
+}
+
+function Save-Screen($file) {
     $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
     [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-    $bmp.Save("dist\win-$tab.png")
-    Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
-    Start-Sleep 2
+    $bmp.Save($file)
 }
+
+$env:WATER_OPEN_SETTINGS = "1"
+$app = Start-Process "target\release\water.exe" -PassThru
+Start-Sleep 14
+if ($app.HasExited) { throw "water.exe exited by itself (code $($app.ExitCode))" }
+
+# A stray system dialog may be in front: dismiss it, then bring our window up.
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+Start-Sleep 1
+$null = (New-Object -ComObject WScript.Shell).AppActivate($app.Id)
+Start-Sleep 2
+$window = Find-Window $app.Id
+if ($null -eq $window) { Write-Host "no window found for the process" }
+
+Save-Screen "dist\win-start.png"
+foreach ($tab in @("Reminders", "History", "About", "Settings")) {
+    if ($window -and (Select-Tab $window $tab)) {
+        Start-Sleep 3
+        Save-Screen "dist\win-$($tab.ToLower()).png"
+    }
+}
+Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
 
 $dir = Join-Path $env:APPDATA "water"
 Get-ChildItem $dir | Format-Table Name, Length
 if (Test-Path "$dir\water.log") { Write-Host "--- water.log"; Get-Content "$dir\water.log" }
-if ($failed) { throw "water.exe did not stay running" }
