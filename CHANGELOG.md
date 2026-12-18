@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- A styled installer disk image: background with the droplet and an arrow, big icons laid out for drag-and-drop, the app's icon on the volume.
+- README rewritten with screenshots (light and dark), plus `scripts/screenshots.sh` to regenerate them.
+
 ## 0.2.0
 
 - Reminders tab: interval, quiet hours (per weekday, overnight ranges), skip when away and during meetings (camera / calendar).
