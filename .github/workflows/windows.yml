@@ -1,0 +1,25 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unit tests
+        run: cargo test --release
+      - name: Build, package
+        run: ./scripts/release-windows.ps1
+      - name: Smoke test (open each settings tab, take screenshots)
+        shell: pwsh
+        continue-on-error: true
+        run: ./scripts/ci-smoke.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Water-windows
+          path: dist/
