@@ -1,0 +1,19 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: In Water, open About → Diagnostics → Copy, then paste here. It contains versions and settings only, never your history.
+      render: text
+    validations:
+      required: false
