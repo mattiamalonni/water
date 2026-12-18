@@ -30,12 +30,35 @@ else
 fi
 
 DMG="$DIST/Water-$VERSION.dmg"
-STAGING="$(mktemp -d)"
-cp -R "$APP" "$STAGING/"
-ln -s /Applications "$STAGING/Applications"
 rm -f "$DMG"
-hdiutil create -volname "Water" -srcfolder "$STAGING" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGING"
+
+# A nicer disk image: background, big icons and an arrow, built without Finder
+# scripting (dmgbuild works on CI too). Falls back to a plain image if it can't
+# be installed.
+make_pretty_dmg() {
+  local venv=".build/dmg-venv" work
+  if [[ ! -x "$venv/bin/dmgbuild" ]]; then
+    python3 -m venv "$venv" && "$venv/bin/pip" install --quiet dmgbuild || return 1
+  fi
+  work="$(mktemp -d)"
+  local unsigned=()
+  [[ -z "${SIGN_IDENTITY:-}" ]] && unsigned=(--unsigned)
+  target/release/water --write-dmg-background "$work/background.png" "${unsigned[@]}" || return 1
+  "$venv/bin/dmgbuild" -s scripts/dmg-settings.py \
+    -D app="$APP" -D background="$work/background.png" \
+    -D icon="$APP/Contents/Resources/Water.icns" \
+    "Water" "$DMG"
+}
+
+if ! make_pretty_dmg; then
+  echo "Could not build the styled disk image; making a plain one."
+  rm -f "$DMG"
+  STAGING="$(mktemp -d)"
+  cp -R "$APP" "$STAGING/"
+  ln -s /Applications "$STAGING/Applications"
+  hdiutil create -volname "Water" -srcfolder "$STAGING" -ov -format UDZO "$DMG" >/dev/null
+  rm -rf "$STAGING"
+fi
 
 if [[ -n "${SIGN_IDENTITY:-}" && -n "${NOTARY_PROFILE:-}" ]]; then
   echo "Notarizing (this can take a few minutes)..."
