@@ -57,7 +57,7 @@ struct Edit {
 
 #[derive(Clone)]
 enum Message {
-    Tab(Option<Rc<str>>),
+    Tab(Option<String>),
     Tick,
     Interval(f64),
     Language(Option<usize>),
@@ -73,7 +73,7 @@ enum Message {
     QuietDay { slot: usize, day: u8, on: Option<bool> },
     QuietAdd,
     QuietRemove(usize),
-    Period(Option<Rc<str>>),
+    Period(Option<String>),
     Older,
     Newer,
     OpenDay(String, String, u32, u32, u32),
@@ -330,7 +330,7 @@ impl Component for SettingsWindow {
                 SelectorBarItem::new().text(s.tab_history).is_selected(self.tab == Tab::History),
                 SelectorBarItem::new().text(s.tab_about).is_selected(self.tab == Tab::About),
             ))
-            .on_selected_text_changed(context.callback(Message::Tab))
+            .on_selected_text_changed(context.callback(|t: Option<Rc<str>>| Message::Tab(t.map(|t| t.to_string()))))
             .horizontal_alignment(HorizontalAlignment::Center)
             .margin(Thickness::new(0.0, 8.0, 0.0, 4.0))
             .grid_row(1);
@@ -690,7 +690,7 @@ impl SettingsWindow {
                 SelectorBarItem::new().text(s.period_month).is_selected(self.period == Period::Month),
                 SelectorBarItem::new().text(s.period_year).is_selected(self.period == Period::Year),
             ))
-            .on_selected_text_changed(context.callback(Message::Period))
+            .on_selected_text_changed(context.callback(|t: Option<Rc<str>>| Message::Period(t.map(|t| t.to_string()))))
             .margin(Thickness::new(0.0, 4.0, 0.0, 4.0));
 
         let nav = Grid::new()
