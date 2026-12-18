@@ -32,6 +32,25 @@ function Save-Screen($file) {
     $bmp.Save($file)
 }
 
+# Demo data: two months of history, so the chart has something to show.
+$configDir = Join-Path $env:APPDATA "water"
+New-Item -ItemType Directory -Force $configDir | Out-Null
+$pattern = 8, 9, 8, 10, 8, 6, 5, 9, 8, 7, 4, 8, 10, 9
+$history = [ordered]@{}; $snoozes = [ordered]@{}; $dismissals = [ordered]@{}
+for ($i = 1; $i -le 60; $i++) {
+    $day = (Get-Date).AddDays(-$i).ToString("yyyy-MM-dd")
+    $history[$day] = $pattern[$i % $pattern.Count]
+    $snoozes[$day] = $i % 3
+    $dismissals[$day] = $i % 4
+}
+$demo = @{
+    interval_secs = 2700; glasses = 5; day = (Get-Date).ToString("yyyy-MM-dd"); language = "en"; goal = 8
+    quiet_hours = @(@{ start = 1320; end = 420; days = 31 })
+    history = $history; snoozes = $snoozes; dismissals = $dismissals
+}
+$demo | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $configDir "config.json") -Encoding UTF8
+Remove-Item (Join-Path $configDir "history.sqlite*") -ErrorAction SilentlyContinue
+
 $env:WATER_OPEN_SETTINGS = "1"
 $app = Start-Process "target\release\water.exe" -PassThru
 Start-Sleep 14
@@ -51,11 +70,14 @@ Start-Sleep 1
 
 function Scroll-To($window, $percent) {
     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty, $true)
-    $scroller = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-    if ($null -eq $scroller) { return }
-    try {
-        $scroller.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).SetScrollPercent(-1, $percent)
-    } catch { Write-Host "could not scroll: $_" }
+    foreach ($scroller in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+        $pattern = $scroller.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($pattern.Current.VerticallyScrollable) {
+            try { $pattern.SetScrollPercent(-1, $percent) } catch { Write-Host "could not scroll: $_" }
+            return
+        }
+    }
+    Write-Host "nothing scrolls on this tab"
 }
 
 Save-Screen "dist\win-start.png"
