@@ -77,6 +77,6 @@ fn show(title: &str, body: &str, sound: bool, with_actions: bool) {
             });
     }
     if let Err(err) = toast.show() {
-        eprintln!("notification failed: {err}");
+        crate::win_log(&format!("notification failed: {err}"));
     }
 }

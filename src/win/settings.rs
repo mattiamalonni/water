@@ -80,7 +80,8 @@ fn run() {
         }),
     );
     if let Err(err) = result {
-        eprintln!("settings window failed: {err}");
+        // No console on Windows: leave a note next to the config instead.
+        crate::win_log(&format!("settings window failed: {err}"));
     }
     STARTED.store(false, Ordering::SeqCst);
     *CTX.lock().unwrap() = None;
@@ -263,7 +264,7 @@ fn draw_header(ui: &mut egui::Ui) {
         .iter()
         .map(|&(ux, uy)| Pos2::new(cx - size / 2.0 + ux as f32 * size, base - uy as f32 * size))
         .collect();
-    painter.add(Shape::convex_polygon(outline.clone(), Color32::from_white_alpha(70), Stroke::new(2.0, Color32::from_white_alpha(220))));
+    painter.add(Shape::convex_polygon(outline.clone(), Color32::from_white_alpha(70), Stroke::new(2.0_f32, Color32::from_white_alpha(220))));
     let progress = (glasses as f32 / goal as f32).clamp(0.0, 1.0);
     if progress > 0.0 {
         let level = base - size * (0.02 + 0.8 * progress);
@@ -627,7 +628,7 @@ impl SettingsApp {
                 painter.rect_stroke(
                     Rect::from_min_max(Pos2::new(x, chart.bottom() - 3.0), Pos2::new(x + bar_w, chart.bottom())),
                     1.0,
-                    Stroke::new(1.0, Color32::from_white_alpha(40)),
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(40)),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -646,7 +647,7 @@ impl SettingsApp {
         }
         if let Some(goal) = view.goal {
             let y = chart.bottom() - chart.height() * goal as f32 / tallest;
-            painter.hline(chart.x_range(), y, Stroke::new(1.0, Color32::from_white_alpha(60)));
+            painter.hline(chart.x_range(), y, Stroke::new(1.0_f32, Color32::from_white_alpha(60)));
         }
         if let Some(i) = hovered {
             let bar = &view.bars[i];
