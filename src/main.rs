@@ -6,6 +6,7 @@
 
 mod config;
 mod history;
+mod season;
 mod i18n;
 mod icon;
 mod instance;
@@ -36,6 +37,9 @@ mod settings;
 #[cfg(windows)]
 #[path = "win/app.rs"]
 mod win_app;
+#[cfg(windows)]
+#[path = "win/art.rs"]
+mod art;
 
 use config::{Config, SNOOZE_SECS};
 #[cfg(target_os = "macos")]
