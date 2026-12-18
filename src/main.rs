@@ -1,4 +1,5 @@
 mod config;
+mod festive;
 mod history;
 mod i18n;
 mod icon;
@@ -6,6 +7,7 @@ mod instance;
 mod notify;
 mod presence;
 mod settings;
+mod store;
 
 use config::{Config, SNOOZE_SECS};
 use objc2::MainThreadMarker;
@@ -531,7 +533,8 @@ fn send_weekly_summary_if_due() {
             return;
         }
         let s = i18n::t();
-        let summary = history::week_summary(&cfg.history, cfg.goal, history::today(), s);
+        let days = store::global().lock().unwrap().load();
+        let summary = history::week_summary(&days.drank, &days.goals, cfg.goal, history::today(), s);
         let diff = summary.total as i64 - summary.previous_total as i64;
         let delta = if diff > 0 { format!("+{diff}") } else { diff.to_string() };
         let text = s
@@ -608,13 +611,13 @@ fn spawn_selftest() {
             let state = APP.get().unwrap();
             let cfg = state.config.lock().unwrap();
             let timer = state.timer.lock().unwrap();
-            let day = config::today();
+            let (_, snoozes, dismissals) = store::global().lock().unwrap().day(&config::today());
             debug_log(&format!(
                 "{label}: owed={} glasses={} snoozes={} dismissals={} pending={} pause={:?} remaining={}/{}",
                 timer.owed,
                 cfg.glasses,
-                cfg.snoozes.get(&day).copied().unwrap_or(0),
-                cfg.dismissals.get(&day).copied().unwrap_or(0),
+                snoozes,
+                dismissals,
                 cfg.pending_reminder.is_some(),
                 timer.pause,
                 timer.remaining,
@@ -698,12 +701,10 @@ fn spawn_guided_checks(mode: String) {
             "banner" => loop {
                 {
                     let state = APP.get().unwrap();
-                    let cfg = state.config.lock().unwrap();
+                    let glasses = state.config.lock().unwrap().glasses;
+                    let (_, snoozes, dismissals) = store::global().lock().unwrap().day(&config::today());
                     debug_log(&format!(
-                        "banner check: glasses={} snoozes={:?} dismissals={:?}",
-                        cfg.glasses,
-                        cfg.snoozes.get(&config::today()),
-                        cfg.dismissals.get(&config::today())
+                        "banner check: glasses={glasses} snoozes={snoozes} dismissals={dismissals}"
                     ));
                 }
                 let _ = PROXY.get().unwrap().send_event(UserEvent::Tick);

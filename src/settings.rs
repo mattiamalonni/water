@@ -24,7 +24,7 @@ use objc2_app_kit::{
     NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
-    NSArray, NSCalendar, NSCalendarOptions, NSCalendarUnit, NSDate, NSDictionary, NSObjectProtocol,
+    NSTimer, NSArray, NSCalendar, NSCalendarOptions, NSCalendarUnit, NSDate, NSDictionary, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString,
 };
 use std::cell::{Cell, RefCell};
@@ -390,6 +390,20 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             draw_header(self.bounds());
+        }
+
+        // Easter egg: in a season, a click makes the weather pick up.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let option = event
+                .modifierFlags()
+                .contains(objc2_app_kit::NSEventModifierFlags::Option);
+            if crate::festive::secret_click(option) {
+                start_festive_timer();
+            } else if !option && crate::festive::is_season() && !crate::festive::reduced_motion() {
+                crate::festive::flurry();
+            }
+            self.setNeedsDisplay(true);
         }
     }
 );
@@ -1050,7 +1064,7 @@ fn draw_chart(bounds: NSRect) {
     });
 }
 
-fn rgb(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
+pub(crate) fn rgb(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
 }
 
@@ -1084,19 +1098,68 @@ define_class!(
     struct DropView;
 
     impl DropView {
+        // The second secret (see festive::poke): wobble like jelly.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            if !crate::festive::poke() {
+                return;
+            }
+            let me = objc2::Message::retain(self);
+            let tick = block2::RcBlock::new(move |timer: std::ptr::NonNull<NSTimer>| {
+                me.setNeedsDisplay(true);
+                if crate::festive::jelly_scale().is_none() {
+                    unsafe { timer.as_ref().invalidate() };
+                }
+            });
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &tick) };
+        }
+
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
-            let path = droplet_path(self.bounds());
-            if let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
-                NSGradient::alloc(),
-                &rgb(0.36, 0.72, 1.0, 1.0),
-                &rgb(0.10, 0.34, 0.82, 1.0),
-            ) {
-                gradient.drawInBezierPath_angle(&path, -90.0);
+            let jelly = crate::festive::jelly_scale();
+            if let Some((sx, sy)) = jelly {
+                // Squash around the bottom centre, like a blob sitting on a table.
+                let b = self.bounds();
+                let t = objc2_foundation::NSAffineTransform::transform();
+                t.translateXBy_yBy(b.size.width / 2.0, 0.0);
+                t.scaleXBy_yBy(sx, sy);
+                t.translateXBy_yBy(-b.size.width / 2.0, 0.0);
+                objc2_app_kit::NSGraphicsContext::saveGraphicsState_class();
+                objc2_app_kit::NSAffineTransformNSAppKitAdditions::concat(&*t);
+            }
+            draw_drop(self.bounds());
+            if jelly.is_some() {
+                objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
             }
         }
     }
 );
+
+/// The droplet of the About page, drawn into `b`.
+fn draw_drop(b: NSRect) {
+    // In the holiday season the drop shrinks a little to leave room
+    // for the Santa hat above it.
+    let season = crate::festive::season();
+    let rect = if season.is_some() {
+        NSRect::new(
+            NSPoint::new(b.origin.x + b.size.width * 0.08, b.origin.y),
+            NSSize::new(b.size.width * 0.84, b.size.height * 0.84),
+        )
+    } else {
+        b
+    };
+    let path = droplet_path(rect);
+    if let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
+        NSGradient::alloc(),
+        &rgb(0.36, 0.72, 1.0, 1.0),
+        &rgb(0.10, 0.34, 0.82, 1.0),
+    ) {
+        gradient.drawInBezierPath_angle(&path, -90.0);
+    }
+    if let Some(season) = season {
+        crate::festive::draw_accessory(season, rect);
+    }
+}
 
 fn goal_today() -> u32 {
     APP.get()
@@ -1135,6 +1198,13 @@ fn draw_header(bounds: NSRect) {
         wave.fill();
     }
 
+    // A seasonal easter egg: weather behind the droplet (see festive.rs).
+    let season = crate::festive::season();
+    let animate = !crate::festive::reduced_motion();
+    if let Some(season) = season {
+        crate::festive::draw_weather(season, bounds, animate);
+    }
+
     // The shared droplet, centred above the caption.
     let (cx, bottom, top) = (w / 2.0, 62.0, h - 36.0);
     let half = (top - bottom) / 2.0;
@@ -1171,6 +1241,16 @@ fn draw_header(bounds: NSRect) {
     rgb(1.0, 1.0, 1.0, 0.85).setStroke();
     drop.setLineWidth(2.0);
     drop.stroke();
+    if let Some(season) = season {
+        crate::festive::draw_accessory(
+            season,
+            NSRect::new(NSPoint::new(cx - half, bottom), NSSize::new(2.0 * half, top - bottom)),
+        );
+    }
+    crate::festive::draw_cool(NSRect::new(
+        NSPoint::new(cx - half, bottom),
+        NSSize::new(2.0 * half, top - bottom),
+    ));
     let _ = mtm;
 }
 
@@ -1187,6 +1267,7 @@ fn show_at(top_left: Option<NSPoint>) {
         set_dock_visible(true);
         NSApp(mtm).activateIgnoringOtherApps(true);
         window.makeKeyAndOrderFront(None);
+        start_festive_timer();
         return;
     }
 
@@ -1372,6 +1453,7 @@ fn show_at(top_left: Option<NSPoint>) {
     window.makeKeyAndOrderFront(None);
     // Don't let the first time picker grab focus (it would show selected).
     window.makeFirstResponder(None);
+    start_festive_timer();
 }
 
 struct SettingsUi {
@@ -1864,7 +1946,7 @@ fn diagnostics_text() -> String {
             c.quiet_hours.len(), c.skip_when_away, c.skip_in_meetings, c.stop_at_goal
         ));
         lines.push(format!("dock: {}, tray: {}, weekly summary: {}", c.show_in_dock, c.tray_style, c.weekly_summary));
-        lines.push(format!("days with data: {}", c.history.len()));
+        lines.push(format!("days with data: {}", crate::store::global().lock().unwrap().day_count()));
     }
     lines.join("\n")
 }
@@ -2209,11 +2291,9 @@ fn apply_tab(animate: bool) {
 fn refresh_history() {
     let Some(app) = APP.get() else { return };
     let (period, offset) = HIST.with(|h| h.get());
-    let (drank, snoozed, dismissed, goal) = {
-        let cfg = app.config.lock().unwrap();
-        (cfg.history.clone(), cfg.snoozes.clone(), cfg.dismissals.clone(), cfg.goal)
-    };
-    let data = history::Data { drank: &drank, snoozed: &snoozed, dismissed: &dismissed };
+    let goal = app.config.lock().unwrap().goal;
+    let days = crate::store::global().lock().unwrap().load();
+    let data = history::Data { drank: &days.drank, snoozed: &days.snoozed, dismissed: &days.dismissed };
     let view = history::build(&data, period, offset, history::today(), goal, i18n::t());
 
     FIELDS.with(|holder| {
@@ -2359,11 +2439,9 @@ fn caption(glasses: u32) -> String {
 /// "🔥 7 day streak", or nothing while there is no streak.
 fn streak_text() -> String {
     let Some(app) = APP.get() else { return String::new() };
-    let (drank, goal) = {
-        let cfg = app.config.lock().unwrap();
-        (cfg.history.clone(), cfg.goal)
-    };
-    let days = history::streak(&drank, goal, history::today());
+    let goal = app.config.lock().unwrap().goal;
+    let stored = crate::store::global().lock().unwrap().load();
+    let days = history::streak(&stored.drank, &stored.goals, goal, history::today());
     let s = i18n::t();
     match days {
         0 => String::new(),
@@ -2439,7 +2517,46 @@ pub fn welcome(mtm: MainThreadMarker) {
     alert.runModal();
 }
 
+thread_local! {
+    static FESTIVE_TIMER: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) };
+}
+
+/// Redraw the banner ~20 times a second while the window is open in the holiday
+/// season (and the user hasn't asked for reduced motion). Stopped on hide.
+fn start_festive_timer() {
+    if !crate::festive::animating() {
+        return;
+    }
+    FESTIVE_TIMER.with(|t| {
+        if t.borrow().is_some() {
+            return;
+        }
+        let tick = block2::RcBlock::new(|_: std::ptr::NonNull<NSTimer>| {
+            FIELDS.with(|f| {
+                if let Some(fields) = f.borrow().as_ref() {
+                    fields.header.setNeedsDisplay(true);
+                }
+            });
+            // The secret show ends by itself: stop ticking once nothing moves.
+            if !crate::festive::animating() {
+                stop_festive_timer();
+            }
+        });
+        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, true, &tick) };
+        *t.borrow_mut() = Some(timer);
+    });
+}
+
+fn stop_festive_timer() {
+    FESTIVE_TIMER.with(|t| {
+        if let Some(timer) = t.borrow_mut().take() {
+            timer.invalidate();
+        }
+    });
+}
+
 pub fn hide() {
+    stop_festive_timer();
     if let Some(window) = WINDOW.with(|w| w.borrow().clone()) {
         window.orderOut(None);
     }

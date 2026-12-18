@@ -67,7 +67,7 @@ Water needs **macOS 13 or later** (Apple silicon).
 
 ## Privacy
 
-Water has no network code at all. Your settings and history live in one JSON file on your Mac (`~/Library/Application Support/water/config.json`); *History → Erase all history* removes them. The optional "skip during meetings" feature only checks whether a camera is running and whether a calendar event with other people is happening now. Details in [PRIVACY.md](PRIVACY.md).
+Water has no network code at all. Your settings and history live in two small files on your Mac (`config.json` and `history.sqlite` in `~/Library/Application Support/water/`); *History → Erase all history* clears the history. The optional "skip during meetings" feature only checks whether a camera is running and whether a calendar event with other people is happening now. Details in [PRIVACY.md](PRIVACY.md).
 
 ## Build from source
 

@@ -231,11 +231,20 @@ pub fn build(
     }
 }
 
-/// Consecutive days with at least `goal` glasses, counting back from today.
-/// Today only extends the streak once the goal is met; until then the streak
-/// shown is the one that ended yesterday (it isn't broken yet).
-pub fn streak(drank: &BTreeMap<String, u32>, goal: u32, today: Date) -> u32 {
-    let met = |day: Date| drank.get(&day.to_string()).is_some_and(|&n| n >= goal);
+/// The goal that applied on `day`: the one recorded then, else `fallback`.
+fn goal_on(goals: &BTreeMap<String, u32>, day: &str, fallback: u32) -> u32 {
+    goals.get(day).copied().unwrap_or(fallback)
+}
+
+/// Consecutive days that reached their goal, counting back from today. Each
+/// day is judged against the goal in force *that day* (`goals`), so raising
+/// the goal today doesn't break last week's streak. Today only extends the
+/// streak once its goal is met; until then yesterday's streak still stands.
+pub fn streak(drank: &BTreeMap<String, u32>, goals: &BTreeMap<String, u32>, fallback_goal: u32, today: Date) -> u32 {
+    let met = |day: Date| {
+        let key = day.to_string();
+        drank.get(&key).is_some_and(|&n| n >= goal_on(goals, &key, fallback_goal))
+    };
     let mut day = if met(today) { today } else { today - Duration::days(1) };
     let mut count = 0;
     while met(day) {
@@ -253,7 +262,13 @@ pub struct WeekSummary {
     pub previous_total: u32,
 }
 
-pub fn week_summary(drank: &BTreeMap<String, u32>, goal: u32, today: Date, s: &Strings) -> WeekSummary {
+pub fn week_summary(
+    drank: &BTreeMap<String, u32>,
+    goals: &BTreeMap<String, u32>,
+    goal: u32,
+    today: Date,
+    s: &Strings,
+) -> WeekSummary {
     let none = BTreeMap::new();
     let data = Data { drank, snoozed: &none, dismissed: &none };
     let this = build(&data, Period::Week, 0, today, goal, s);
@@ -261,7 +276,15 @@ pub fn week_summary(drank: &BTreeMap<String, u32>, goal: u32, today: Date, s: &S
     WeekSummary {
         total: this.drank,
         average: this.average,
-        days_at_goal: this.bars.iter().filter(|b| b.drank >= goal).count() as u32,
+        days_at_goal: this
+            .bars
+            .iter()
+            .filter(|b| {
+                b.date
+                    .as_deref()
+                    .is_some_and(|day| b.drank >= goal_on(goals, day, goal))
+            })
+            .count() as u32,
         previous_total: last.drank,
     }
 }
@@ -319,6 +342,7 @@ mod tests {
 
     #[test]
     fn streak_counts_back_from_today_or_yesterday() {
+        let none_goals = BTreeMap::new();
         let today = Date::from_calendar_date(2026, Month::December, 18).unwrap();
         let drank = map(&[
             ("2026-12-14", 9), // met, but the 15th was missed
@@ -326,15 +350,18 @@ mod tests {
             ("2026-12-17", 10),
         ]);
         // Today not met yet: the streak that ended yesterday still stands.
-        assert_eq!(streak(&drank, 8, today), 2);
+        assert_eq!(streak(&drank, &none_goals, 8, today), 2);
         // Once today is met it grows.
         let mut with_today = drank.clone();
         with_today.insert("2026-12-18".into(), 8);
-        assert_eq!(streak(&with_today, 8, today), 3);
+        assert_eq!(streak(&with_today, &none_goals, 8, today), 3);
         // Yesterday missed: streak is over.
-        assert_eq!(streak(&map(&[("2026-12-16", 9)]), 8, today), 0);
+        assert_eq!(streak(&map(&[("2026-12-16", 9)]), &none_goals, 8, today), 0);
         // Raising the goal shortens it.
-        assert_eq!(streak(&drank, 9, today), 1);
+        assert_eq!(streak(&drank, &none_goals, 9, today), 1);
+        // A day keeps the goal it had: raising today's goal doesn't undo the past.
+        let goals = map(&[("2026-12-14", 8), ("2026-12-16", 8), ("2026-12-17", 8)]);
+        assert_eq!(streak(&drank, &goals, 12, today), 2);
     }
 
     #[test]
@@ -342,7 +369,7 @@ mod tests {
         i18n::set("en");
         let today = Date::from_calendar_date(2026, Month::December, 20).unwrap(); // Sunday
         let drank = map(&[("2026-12-14", 8), ("2026-12-15", 9), ("2026-12-16", 4), ("2026-12-10", 5)]);
-        let summary = week_summary(&drank, 8, today, i18n::t());
+        let summary = week_summary(&drank, &BTreeMap::new(), 8, today, i18n::t());
         assert_eq!(summary.total, 21);
         assert_eq!(summary.days_at_goal, 2);
         assert_eq!(summary.previous_total, 5);

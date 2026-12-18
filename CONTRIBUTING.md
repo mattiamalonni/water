@@ -14,12 +14,14 @@ Thanks for looking! Water is a small native macOS app (Rust + AppKit). Before op
 | `src/main.rs` | Event loop, tray menu, timer, reminder logic |
 | `src/settings.rs` | The native settings window: tabs, chart, dialogs, and the build-time renderers (app icon, installer background, README screenshots) |
 | `src/history.rs` | Pure statistics: periods, streak, weekly summary |
-| `src/config.rs` | Persistence, quiet hours, login item |
+| `src/config.rs` | Settings (JSON), quiet hours, login item |
+| `src/store.rs` | The history: one SQLite row per day (`history.sqlite`), imported once from the old `config.json` maps |
 | `src/presence.rs` | Away / camera / calendar detection |
 | `src/notify.rs` | Notifications and banner actions (UserNotifications) |
 | `src/i18n.rs` | All strings, plural rules and date patterns for the 11 languages |
 | `src/icon.rs` | The one droplet shape used by the menu bar, the UI and the app icon |
 | `src/instance.rs` | One running copy at a time |
+| `src/festive.rs` | Seasonal easter eggs for the settings banner (set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time; the names are listed at the top of the file) |
 
 ## Scripts
 
