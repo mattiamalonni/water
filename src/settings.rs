@@ -55,7 +55,7 @@ const REPO_URL: &str = "https://github.com/mattiamalonni/water";
 const HEADING_H: f64 = 24.0;
 const SECTION_GAP: f64 = 14.0;
 const SETTINGS_PAGE_H: f64 = BOTTOM
-    + (2.0 * ROW_H + HEADING_H) // goal
+    + (INTERVAL_H + HEADING_H) // frequency
     + (4.0 * ROW_H + HEADING_H) // general
     + (3.0 * ROW_H + HEADING_H) // notifications
     + 2.0 * SECTION_GAP;
@@ -74,6 +74,8 @@ fn quiet_height(slots: usize) -> f64 {
 
 /// Card under the quiet hours: skip when away / during meetings.
 const SKIP_H: f64 = 2.0 * ROW_H;
+/// Daily goal card on the Reminders tab: goal and "stop once met".
+const GOAL_H: f64 = 2.0 * ROW_H;
 
 fn reminders_page_h(slots: usize) -> f64 {
     BOTTOM
@@ -81,7 +83,7 @@ fn reminders_page_h(slots: usize) -> f64 {
         + GAP
         + quiet_height(slots)
         + GAP
-        + INTERVAL_H
+        + GOAL_H
 }
 
 fn page_h(tab: isize) -> f64 {
@@ -1137,8 +1139,8 @@ fn show_at(top_left: Option<NSPoint>) {
             header,
             count,
             streak,
-            interval: reminders_ui.interval,
-            interval_value: reminders_ui.interval_value,
+            interval: settings_ui.interval,
+            interval_value: settings_ui.interval_value,
             language: settings_ui.language,
             autostart: settings_ui.autostart,
             sound: settings_ui.sound,
@@ -1148,9 +1150,9 @@ fn show_at(top_left: Option<NSPoint>) {
             skip_away: reminders_ui.skip_away,
             skip_meetings: reminders_ui.skip_meetings,
             tray: settings_ui.tray,
-            goal_value: settings_ui.goal_value,
-            goal_stepper: settings_ui.goal_stepper,
-            stop_goal: settings_ui.stop_goal,
+            goal_value: reminders_ui.goal_value,
+            goal_stepper: reminders_ui.goal_stepper,
+            stop_goal: reminders_ui.stop_goal,
         })
     });
 
@@ -1167,73 +1169,77 @@ fn show_at(top_left: Option<NSPoint>) {
 }
 
 struct SettingsUi {
-    goal_value: Retained<NSTextField>,
-    goal_stepper: Retained<NSStepper>,
+    interval: Retained<NSSlider>,
+    interval_value: Retained<NSTextField>,
     language: Retained<NSPopUpButton>,
     autostart: Retained<NSSwitch>,
     sound: Retained<NSSwitch>,
     weekly: Retained<NSSwitch>,
     test_label: Retained<NSTextField>,
     test_button: Retained<NSButton>,
-    stop_goal: Retained<NSSwitch>,
     tray: Retained<NSPopUpButton>,
 }
 
 /// Goal, general app settings and notification delivery.
 fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) -> SettingsUi {
     let s = i18n::t();
-    let (goal, autostart_on, sound_on, stop_at_goal, weekly_on, tray_style, show_in_dock) = {
+    let (interval_minutes, autostart_on, sound_on, weekly_on, tray_style, show_in_dock) = {
         let cfg = APP.get().expect("app state initialised").config.lock().unwrap();
-        (cfg.goal, config::is_autostart_installed(), cfg.sound, cfg.stop_at_goal, cfg.weekly_summary, cfg.tray_style.clone(), cfg.show_in_dock)
+        (cfg.interval_secs as f64 / 60.0, config::is_autostart_installed(), cfg.sound, cfg.weekly_summary, cfg.tray_style.clone(), cfg.show_in_dock)
     };
 
-    // Sections stack upwards from the reset button: Notifications, General, Goal.
+    // Sections stack upwards: Notifications, General, Frequency.
     let notif_card_y = BOTTOM;
     let notif_h = 3.0 * ROW_H;
     let general_h = 4.0 * ROW_H;
     let general_y = notif_card_y + notif_h + HEADING_H + SECTION_GAP;
-    let goal_y = general_y + general_h + HEADING_H + SECTION_GAP;
+    let interval_y = general_y + general_h + HEADING_H + SECTION_GAP;
 
-    // ----- Goal: the target and what happens when it is met -----
-    section_heading(mtm, page, s.settings_section_goal, goal_y + 2.0 * ROW_H);
-    let goal_card = card(mtm, MARGIN, goal_y, CARD_W, 2.0 * ROW_H);
-    let goal_box = goal_card.contentView().expect("box content view");
-
-    let cy = 1.5 * ROW_H;
-    add_label(mtm, &goal_box, s.settings_goal, cy);
-    let goal_stepper = NSStepper::initWithFrame(
-        NSStepper::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(19.0, 27.0)),
-    );
-    goal_stepper.setMinValue(config::MIN_GOAL as f64);
-    goal_stepper.setMaxValue(config::MAX_GOAL as f64);
-    goal_stepper.setIncrement(1.0);
-    goal_stepper.setValueWraps(false);
-    goal_stepper.setDoubleValue(goal as f64);
-    unsafe {
-        goal_stepper.setTarget(Some(target));
-        goal_stepper.setAction(Some(sel!(goalChanged:)));
-    }
-    goal_stepper.setAccessibilityLabel(Some(&NSString::from_str(s.settings_goal)));
-    goal_box.addSubview(&goal_stepper);
-    let stepper_left = place_right(&goal_stepper, CARD_W - PAD, cy, 0.0);
-
-    let goal_value = NSTextField::labelWithString(&NSString::from_str(&goal_text(goal)), mtm);
-    goal_value.setFrame(NSRect::new(
-        NSPoint::new(stepper_left - 8.0 - 120.0, cy - 10.0),
-        NSSize::new(120.0, 20.0),
+    // ----- Frequency: how often reminders come -----
+    section_heading(mtm, page, s.settings_section_frequency, interval_y + INTERVAL_H);
+    let interval_card = card(mtm, MARGIN, interval_y, CARD_W, INTERVAL_H);
+    let interval_box = interval_card.contentView().expect("box content view");
+    let title_cy = INTERVAL_H - 14.0 - 10.0;
+    let title = row_label(mtm, s.settings_interval);
+    title.setFrame(NSRect::new(
+        NSPoint::new(PAD, title_cy - 10.0),
+        NSSize::new(220.0, 20.0),
     ));
-    goal_value.setAlignment(NSTextAlignment::Right);
-    goal_value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+    interval_box.addSubview(&title);
+
+    let interval_value = NSTextField::labelWithString(
+        &NSString::from_str(&minutes_text(interval_minutes)),
+        mtm,
+    );
+    interval_value.setFrame(NSRect::new(
+        NSPoint::new(CARD_W - PAD - 110.0, title_cy - 10.0),
+        NSSize::new(110.0, 20.0),
+    ));
+    interval_value.setAlignment(NSTextAlignment::Right);
+    interval_value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
         13.0,
         unsafe { NSFontWeightSemibold },
     )));
-    goal_value.setTextColor(Some(&NSColor::controlAccentColor()));
-    goal_box.addSubview(&goal_value);
+    interval_value.setTextColor(Some(&NSColor::controlAccentColor()));
+    interval_box.addSubview(&interval_value);
 
-    let stop_goal = switch_row(mtm, &goal_box, target, s.settings_goal_stop, 0.5 * ROW_H, stop_at_goal);
-    add_separator(mtm, &goal_box, ROW_H);
-    page.addSubview(&goal_card);
+    let interval = NSSlider::initWithFrame(
+        NSSlider::alloc(mtm),
+        NSRect::new(NSPoint::new(PAD, 14.0), NSSize::new(CARD_W - 2.0 * PAD, 24.0)),
+    );
+    interval.setMinValue(MIN_MINUTES);
+    interval.setMaxValue(MAX_MINUTES);
+    interval.setNumberOfTickMarks(((MAX_MINUTES - MIN_MINUTES) / STEP_MINUTES) as isize + 1);
+    interval.setAllowsTickMarkValuesOnly(true);
+    interval.setDoubleValue(interval_minutes.clamp(MIN_MINUTES, MAX_MINUTES));
+    interval.setContinuous(true);
+    unsafe {
+        interval.setTarget(Some(target));
+        interval.setAction(Some(sel!(intervalChanged:)));
+    }
+    interval.setAccessibilityLabel(Some(&NSString::from_str(s.settings_interval)));
+    interval_box.addSubview(&interval);
+    page.addSubview(&interval_card);
 
     // ----- General: language, menu bar icon, login -----
     section_heading(mtm, page, s.settings_section_general, general_y + general_h);
@@ -1356,87 +1362,80 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
     page.addSubview(&notif_card);
 
     SettingsUi {
-        goal_value,
-        goal_stepper,
+        interval,
+        interval_value,
         language,
         autostart,
         sound,
         weekly,
         test_label,
         test_button,
-        stop_goal,
         tray,
     }
 }
 
 struct RemindersUi {
-    interval: Retained<NSSlider>,
-    interval_value: Retained<NSTextField>,
+    goal_value: Retained<NSTextField>,
+    goal_stepper: Retained<NSStepper>,
+    stop_goal: Retained<NSSwitch>,
     skip_away: Retained<NSSwitch>,
     skip_meetings: Retained<NSSwitch>,
     pickers: Vec<SlotControls>,
 }
 
-/// Everything about *when* reminders show up: frequency and quiet hours.
+/// Everything about *when* reminders show up and when they stop: the daily
+/// goal, quiet hours and the situations to skip.
 fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) -> RemindersUi {
     let s = i18n::t();
-    let (interval_minutes, quiet) = {
+    let (goal, stop_at_goal, quiet) = {
         let cfg = APP.get().expect("app state initialised").config.lock().unwrap();
-        (
-            cfg.interval_secs as f64 / 60.0,
-            cfg.quiet_hours.clone(),
-        )
+        (cfg.goal, cfg.stop_at_goal, cfg.quiet_hours.clone())
     };
     let page_height = reminders_page_h(quiet.len());
 
-    // ----- frequency -----
-    let interval_card = card(mtm, MARGIN, page_height - INTERVAL_H, CARD_W, INTERVAL_H);
-    let interval_box = interval_card.contentView().expect("box content view");
-    let title_cy = INTERVAL_H - 14.0 - 10.0;
-    let title = row_label(mtm, s.settings_interval);
-    title.setFrame(NSRect::new(
-        NSPoint::new(PAD, title_cy - 10.0),
-        NSSize::new(220.0, 20.0),
-    ));
-    interval_box.addSubview(&title);
+    // ----- goal: the target and what happens when it is met -----
+    let goal_card = card(mtm, MARGIN, page_height - GOAL_H, CARD_W, GOAL_H);
+    let goal_box = goal_card.contentView().expect("box content view");
 
-    let interval_value = NSTextField::labelWithString(
-        &NSString::from_str(&minutes_text(interval_minutes)),
-        mtm,
+    let cy = 1.5 * ROW_H;
+    add_label(mtm, &goal_box, s.settings_goal, cy);
+    let goal_stepper = NSStepper::initWithFrame(
+        NSStepper::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(19.0, 27.0)),
     );
-    interval_value.setFrame(NSRect::new(
-        NSPoint::new(CARD_W - PAD - 110.0, title_cy - 10.0),
-        NSSize::new(110.0, 20.0),
+    goal_stepper.setMinValue(config::MIN_GOAL as f64);
+    goal_stepper.setMaxValue(config::MAX_GOAL as f64);
+    goal_stepper.setIncrement(1.0);
+    goal_stepper.setValueWraps(false);
+    goal_stepper.setDoubleValue(goal as f64);
+    unsafe {
+        goal_stepper.setTarget(Some(target));
+        goal_stepper.setAction(Some(sel!(goalChanged:)));
+    }
+    goal_stepper.setAccessibilityLabel(Some(&NSString::from_str(s.settings_goal)));
+    goal_box.addSubview(&goal_stepper);
+    let stepper_left = place_right(&goal_stepper, CARD_W - PAD, cy, 0.0);
+
+    let goal_value = NSTextField::labelWithString(&NSString::from_str(&goal_text(goal)), mtm);
+    goal_value.setFrame(NSRect::new(
+        NSPoint::new(stepper_left - 8.0 - 120.0, cy - 10.0),
+        NSSize::new(120.0, 20.0),
     ));
-    interval_value.setAlignment(NSTextAlignment::Right);
-    interval_value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+    goal_value.setAlignment(NSTextAlignment::Right);
+    goal_value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
         13.0,
         unsafe { NSFontWeightSemibold },
     )));
-    interval_value.setTextColor(Some(&NSColor::controlAccentColor()));
-    interval_box.addSubview(&interval_value);
+    goal_value.setTextColor(Some(&NSColor::controlAccentColor()));
+    goal_box.addSubview(&goal_value);
 
-    let interval = NSSlider::initWithFrame(
-        NSSlider::alloc(mtm),
-        NSRect::new(NSPoint::new(PAD, 14.0), NSSize::new(CARD_W - 2.0 * PAD, 24.0)),
-    );
-    interval.setMinValue(MIN_MINUTES);
-    interval.setMaxValue(MAX_MINUTES);
-    interval.setNumberOfTickMarks(((MAX_MINUTES - MIN_MINUTES) / STEP_MINUTES) as isize + 1);
-    interval.setAllowsTickMarkValuesOnly(true);
-    interval.setDoubleValue(interval_minutes.clamp(MIN_MINUTES, MAX_MINUTES));
-    interval.setContinuous(true);
-    unsafe {
-        interval.setTarget(Some(target));
-        interval.setAction(Some(sel!(intervalChanged:)));
-    }
-    interval.setAccessibilityLabel(Some(&NSString::from_str(s.settings_interval)));
-    interval_box.addSubview(&interval);
-    page.addSubview(&interval_card);
+    let stop_goal = switch_row(mtm, &goal_box, target, s.settings_goal_stop, 0.5 * ROW_H, stop_at_goal);
+    add_separator(mtm, &goal_box, ROW_H);
+    page.addSubview(&goal_card);
 
     // ----- quiet hours -----
     let quiet_h = quiet_height(quiet.len());
-    let quiet_y = page_height - INTERVAL_H - GAP - quiet_h;
+    let quiet_y = page_height - GOAL_H - GAP - quiet_h;
     let quiet_card = card(mtm, MARGIN, quiet_y, CARD_W, quiet_h);
     let quiet_box = quiet_card.contentView().expect("box content view");
 
@@ -1541,8 +1540,9 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
     page.addSubview(&skip_card);
 
     RemindersUi {
-        interval,
-        interval_value,
+        goal_value,
+        goal_stepper,
+        stop_goal,
         skip_away,
         skip_meetings,
         pickers,
@@ -2429,8 +2429,9 @@ fn rebuild_reminders() {
             old.removeFromSuperview();
             // The clicked button lives in it: keep it alive past this action.
             RETIRED_VIEWS.with(|r| r.borrow_mut().push(old));
-            fields.interval = ui.interval;
-            fields.interval_value = ui.interval_value;
+            fields.goal_value = ui.goal_value;
+            fields.goal_stepper = ui.goal_stepper;
+            fields.stop_goal = ui.stop_goal;
         }
     });
 
