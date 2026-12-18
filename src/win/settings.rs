@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(dead_code))]
 //! The settings window on Windows, drawn with egui (the macOS version is
 //! AppKit, see `src/settings.rs`). Same four tabs, same strings, same config.
 //!
@@ -20,7 +21,7 @@ use std::sync::{
 
 const REPO_URL: &str = "https://github.com/mattiamalonni/water";
 const WIDTH: f32 = 420.0;
-const HEADER_H: f32 = 150.0;
+const HEADER_H: f32 = 170.0;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
@@ -58,9 +59,8 @@ pub fn welcome() {
     show();
 }
 
-fn run() {
-    use winit::platform::windows::EventLoopBuilderExtWindows;
-    let options = eframe::NativeOptions {
+fn options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(i18n::t().settings_title)
             .with_inner_size([WIDTH, 700.0])
@@ -70,26 +70,46 @@ fn run() {
         // plain OpenGL is missing on many Windows machines.
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: wgpu_options(),
+        #[cfg(windows)]
         event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
             builder.with_any_thread(true);
         })),
         ..Default::default()
-    };
-    let result = eframe::run_native(
+    }
+}
+
+fn launch() -> eframe::Result<()> {
+    eframe::run_native(
         "Water",
-        options,
+        options(),
         Box::new(|cc| {
             *CTX.lock().unwrap() = Some(cc.egui_ctx.clone());
             Ok(Box::new(SettingsApp::new()))
         }),
-    );
-    if let Err(err) = result {
+    )
+}
+
+#[cfg(windows)]
+fn run() {
+    if let Err(err) = launch() {
         // No console on Windows: leave a note next to the config instead.
         crate::win_log(&format!("settings window failed: {err}"));
     }
     // The event loop can't be created twice, so after a failure there is no
     // point in trying again: stay "started" and let `show` do nothing.
     *CTX.lock().unwrap() = None;
+}
+
+#[cfg(not(windows))]
+fn run() {}
+
+/// Development only: show this window on a Mac (on the main thread).
+#[cfg(not(windows))]
+pub fn preview() {
+    if let Err(err) = launch() {
+        eprintln!("preview failed: {err}");
+    }
 }
 
 /// Take the best graphics adapter, but accept a software one (Windows' own
@@ -140,6 +160,8 @@ struct SettingsApp {
     confirm_reset: bool,
     show_welcome: bool,
     copied_at: Option<std::time::Instant>,
+    /// The tab the window height was last fitted to.
+    sized_for: Option<Tab>,
 }
 
 impl SettingsApp {
@@ -152,6 +174,7 @@ impl SettingsApp {
             confirm_reset: false,
             show_welcome: WELCOME.swap(false, Ordering::SeqCst),
             copied_at: None,
+            sized_for: None,
         }
     }
 }
@@ -181,6 +204,18 @@ impl eframe::App for SettingsApp {
         }
         // Keep the "next reminder" and counters honest while the window is open.
         ctx.request_repaint_after(std::time::Duration::from_secs(5));
+
+        // Each tab gets the height it needs, like the Mac window.
+        if self.sized_for != Some(self.tab) {
+            self.sized_for = Some(self.tab);
+            let height = match self.tab {
+                Tab::Settings => 610.0,
+                Tab::Reminders => 580.0,
+                Tab::History => 670.0,
+                Tab::About => 520.0,
+            } + if self.show_welcome { 110.0 } else { 0.0 };
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(WIDTH, height)));
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().inner_margin(0.0))
@@ -260,7 +295,7 @@ fn draw_header(ui: &mut egui::Ui) {
     }
 
     // A few translucent waves along the bottom.
-    for (k, (amp, lift, alpha, phase)) in [(5.0f32, 30.0f32, 38u8, 0.0f32), (4.0, 20.0, 38, 2.0), (3.0, 12.0, 46, 4.0)]
+    for (k, (amp, lift, alpha, phase)) in [(4.0f32, 15.0f32, 20u8, 0.0f32), (3.0, 10.0, 20, 2.0), (2.5, 6.0, 26, 4.0)]
         .into_iter()
         .enumerate()
     {
@@ -286,7 +321,7 @@ fn draw_header(ui: &mut egui::Ui) {
         .unwrap_or((0, 8));
 
     // The droplet, filled to today's progress.
-    let size = 70.0;
+    let size = 76.0;
     let (cx, base) = (rect.center().x, rect.top() + 14.0 + size);
     let outline: Vec<Pos2> = icon::polygon()
         .iter()
@@ -304,17 +339,14 @@ fn draw_header(ui: &mut egui::Ui) {
 
     let s = i18n::t();
     let caption = format!("{} / {}  {}", glasses, goal, s.settings_today);
-    painter.text(
-        Pos2::new(cx, rect.bottom() - 26.0),
-        Align2::CENTER_CENTER,
-        caption,
-        FontId::proportional(16.0),
-        Color32::WHITE,
-    );
+    let caption_at = Pos2::new(cx, rect.bottom() - 46.0);
+    // A soft shadow keeps the text readable over the waves.
+    painter.text(caption_at + Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, &caption, FontId::proportional(17.0), Color32::from_black_alpha(70));
+    painter.text(caption_at, Align2::CENTER_CENTER, caption, FontId::proportional(17.0), Color32::WHITE);
     let streak = streak_text();
     if !streak.is_empty() {
         painter.text(
-            Pos2::new(cx, rect.bottom() - 9.0),
+            Pos2::new(cx, rect.bottom() - 27.0),
             Align2::CENTER_CENTER,
             streak,
             FontId::proportional(12.0),

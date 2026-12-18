@@ -22,6 +22,7 @@ Thanks for looking! Water is a small native macOS app (Rust + AppKit). Before op
 | `src/icon.rs` | The one droplet shape used by the menu bar, the UI and the app icon |
 | `src/instance.rs` | One running copy at a time |
 | `src/festive.rs` | Seasonal easter eggs for the settings banner (set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time; the names are listed at the top of the file) |
+| `src/win/` | The Windows versions of settings (egui), notifications (toasts), presence and login item; same function names as the Mac modules. `cargo run --features egui-preview` with `WATER_EGUI_PREVIEW=1` shows the Windows settings window on a Mac |
 
 ## Scripts
 
