@@ -21,6 +21,9 @@ mod notify;
 mod presence;
 #[cfg(target_os = "macos")]
 mod settings;
+#[cfg(all(target_os = "macos", feature = "egui-preview"))]
+#[path = "win/settings.rs"]
+mod egui_preview;
 #[cfg(windows)]
 #[path = "win/autostart.rs"]
 mod win_autostart;
@@ -148,6 +151,12 @@ fn main() {
             }
             return;
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "egui-preview"))]
+    if std::env::var_os("WATER_EGUI_PREVIEW").is_some() {
+        egui_preview::preview();
+        return;
     }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();

@@ -21,6 +21,8 @@ objc2-user-notifications = "0.3"
 block2 = "0.6"
 objc2-event-kit = "0.3"
 objc2-service-management = "0.3"
+# Only for previewing the Windows settings window on a Mac (see src/win/settings.rs).
+eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts"], optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 sys-locale = "0.3"
@@ -36,6 +38,11 @@ windows = { version = "0.62", features = ["Win32_System_SystemInformation", "Win
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+[features]
+# `cargo run --features egui-preview` with WATER_EGUI_PREVIEW=1 opens the Windows
+# settings window on a Mac, to work on its look without a Windows PC.
+egui-preview = ["dep:eframe"]
 
 [profile.release]
 opt-level = "s"

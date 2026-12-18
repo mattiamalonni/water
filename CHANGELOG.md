@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Windows (preview).** Tray icon, toast notifications with the same buttons, start at login, away/camera detection, and a settings window with the same four tabs. Seasonal and secret easter eggs, the menu bar icon style and the Dock option stay Mac-only. Installer and zip are built by CI.
 - History now lives in a small SQLite file (`history.sqlite`) next to `config.json` instead of inside it. Existing history is imported automatically on first launch (the old config is kept as `config.json.before-db-<time>`).
 - Each day remembers the goal in force that day, so changing the goal no longer rewrites past streaks or the weekly summary.
 - Seasonal surprises in the settings banner: Christmas, New Year, Valentine's Day, St Patrick's Day, World Water Day, Easter and Halloween (falling pieces plus something fun on the droplet; click the droplet for more). Off with Reduce Motion.
