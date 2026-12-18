@@ -1,0 +1,15 @@
+// Windows: give water.exe its icon and version info (Explorer, taskbar, the
+// installer). Nothing to do on other platforms.
+fn main() {
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    #[cfg(windows)]
+    {
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon("assets/icon.ico");
+        resource.set("ProductName", "Water");
+        resource.set("FileDescription", "Water — a lightweight water reminder");
+        if let Err(err) = resource.compile() {
+            println!("cargo:warning=could not embed the Windows icon: {err}");
+        }
+    }
+}
