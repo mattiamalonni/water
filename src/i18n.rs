@@ -112,6 +112,7 @@ pub struct Strings {
     pub welcome_title: &'static str,
     pub welcome_body: &'static str,
     /// The same welcome, worded for the Windows tray.
+    #[allow(dead_code)]
     pub welcome_body_win: &'static str,
     pub welcome_ok: &'static str,
     pub quiet_start: &'static str,
