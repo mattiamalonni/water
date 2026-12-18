@@ -67,7 +67,7 @@ Water needs **macOS 13 or later** (Apple silicon).
 
 ### Windows (preview)
 
-Download `Water-<version>-windows-x64.exe` (installer, no administrator rights needed) or the `.zip` from the latest release. Water lives in the system tray (the icon may be tucked under the **^** arrow; the tooltip shows today's count). Reminders are Windows notifications with the same three buttons. It is a first version: the history, goal, quiet hours and the 11 languages are the same, but the seasonal easter eggs, the "menu bar icon" and "Dock" options and calendar-based meeting detection are Mac-only. The installer is not signed, so SmartScreen asks for confirmation (*More info → Run anyway*).
+Download `Water-<version>-windows-x64.exe` (installer, no administrator rights needed) or the `.zip` from the latest release. Water lives in the system tray (the icon may be tucked under the **^** arrow; click it to open the settings, right-click for the menu, and the tooltip shows today's count). The settings window is a native Windows 11 (WinUI 3) window with the same four tabs as on the Mac, and reminders are Windows notifications with the same three buttons. Everything ships in the installer, including the Windows App Runtime, so there is nothing else to install. Same history, goal, quiet hours, 11 languages and easter eggs; the "menu bar icon" and "Dock" options and calendar-based meeting detection are Mac-only. The installer is not signed, so SmartScreen asks for confirmation (*More info → Run anyway*).
 
 ## Privacy
 
