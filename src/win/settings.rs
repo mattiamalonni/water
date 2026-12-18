@@ -330,6 +330,7 @@ impl Component for SettingsWindow {
                     ..WindowConstraints::default()
                 })
                 .maximizable(false)
+                .backdrop(SystemBackdrop::Mica)
                 .icon(crate::win_app::icon_path()),
         );
 
@@ -406,11 +407,10 @@ fn text(value: impl AsRef<str>) -> TextBlock {
 }
 
 fn heading(value: &str) -> View {
-    text(value.to_uppercase())
-        .font_size(12.0)
+    text(value)
+        .font_size(14.0)
         .font_weight(FontWeight::SEMI_BOLD)
-        .opacity(0.7)
-        .margin(Thickness::new(4.0, 16.0, 0.0, 6.0))
+        .margin(Thickness::new(2.0, 18.0, 0.0, 8.0))
         .into()
 }
 
@@ -459,7 +459,11 @@ fn row(label: &str, control: impl Into<View>) -> View {
 
 fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
     // No "On"/"Off" word next to it: the row's label says what it is.
+    // WinUI gives a switch a 154-pixel minimum width, which would park it on
+    // the left of its column: let it be as wide as the switch itself.
     ToggleSwitch::new()
+        .min_width(0.0)
+        .horizontal_alignment(HorizontalAlignment::Right)
         .is_on(on)
         .on_content("")
         .off_content("")
@@ -666,6 +670,8 @@ fn reminders_tab(context: &mut ViewContext<SettingsWindow>) -> Vec<View> {
                 let name: String = s.weekdays[day as usize].chars().take(3).collect();
                 ToggleButton::new()
                     .content(name)
+                    .width(46.0)
+                    .min_width(0.0)
                     .is_checked(Some(slot.days & (1 << day) != 0))
                     .on_is_checked_changed(context.callback(move |on| Message::QuietDay { slot: i, day, on }))
                     .into()
@@ -674,13 +680,13 @@ fn reminders_tab(context: &mut ViewContext<SettingsWindow>) -> Vec<View> {
         views.push(card(vec![
             row(s.quiet_start, time_box(false, slot.start, context)),
             row(s.quiet_end, time_box(true, slot.end, context)),
-            Grid::new()
-                .columns([GridLength::STAR, GridLength::Auto])
-                .margin(Thickness::new(0.0, 8.0, 0.0, 8.0))
+            StackPanel::new()
+                .margin(Thickness::new(0.0, 10.0, 0.0, 10.0))
+                .spacing(10.0)
                 .children((
                     StackPanel::new().orientation(Orientation::Horizontal).spacing(2.0).children(days),
                     Button::new()
-                        .grid_column(1)
+                        .horizontal_alignment(HorizontalAlignment::Right)
                         .content(s.quiet_remove)
                         .on_click(context.message(Message::QuietRemove(i))),
                 ))
