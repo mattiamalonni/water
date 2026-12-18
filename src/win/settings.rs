@@ -463,6 +463,7 @@ fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
     // the left of its column: let it be as wide as the switch itself.
     ToggleSwitch::new()
         .min_width(0.0)
+        .margin(Thickness::new(0.0, 0.0, -11.0, 0.0))
         .horizontal_alignment(HorizontalAlignment::Right)
         .is_on(on)
         .on_content("")
@@ -667,7 +668,7 @@ fn reminders_tab(context: &mut ViewContext<SettingsWindow>) -> Vec<View> {
         };
         let days: Vec<View> = (0..7u8)
             .map(|day| {
-                let name: String = s.weekdays[day as usize].chars().take(3).collect();
+                let name: String = s.weekdays[day as usize].chars().take(2).collect();
                 ToggleButton::new()
                     .content(name)
                     .width(46.0)
