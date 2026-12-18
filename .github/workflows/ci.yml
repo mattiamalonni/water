@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: cargo test --release
+      - name: Build, package (unsigned)
+        run: ./scripts/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Water-unsigned
+          path: dist/
