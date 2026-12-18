@@ -1,138 +1,40 @@
-#![cfg_attr(not(windows), allow(dead_code))]
-//! The settings window on Windows, drawn with egui (the macOS version is
-//! AppKit, see `src/settings.rs`). Same four tabs, same strings, same config.
-//!
-//! The window lives on its own thread for the whole life of the app: the GUI
-//! library only allows one event loop per process, so closing the window just
-//! hides it and `show` brings it back.
+//! The settings window on Windows: WinUI 3 through windows-reactor (the macOS
+//! version is AppKit, see `src/settings.rs`). Same four tabs, same strings, same
+//! config. The window is declared by the application (`app.rs`); showing it again
+//! after it was closed builds a fresh component.
 
 use crate::{
     config::{self, Config, QuietSlot},
     history::{self, Period},
-    i18n, icon, store, APP,
+    i18n, store, APP,
 };
-use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2, ViewportCommand,
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex,
-};
+use windows_reactor::*;
 
-const REPO_URL: &str = "https://github.com/mattiamalonni/water";
-const WIDTH: f32 = 420.0;
-const HEADER_H: f32 = 170.0;
+const WIDTH: f64 = 420.0;
+const HEADER_H: f64 = 170.0;
+const CHART_W: f64 = 388.0;
+const CHART_H: f64 = 170.0;
 
-static STARTED: AtomicBool = AtomicBool::new(false);
-static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
-/// Set by `welcome` so the first window opens with the introduction on top.
+/// Set by `welcome` so the window opens with the introduction on top.
 static WELCOME: AtomicBool = AtomicBool::new(false);
 
 /// Open the settings, or bring them back to the front.
 pub fn show() {
-    if !STARTED.swap(true, Ordering::SeqCst) {
-        std::thread::Builder::new()
-            .name("water-settings".into())
-            .spawn(run)
-            .expect("start settings thread");
-        return;
-    }
-    if let Some(ctx) = CTX.lock().unwrap().as_ref() {
-        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
-        ctx.request_repaint();
-    }
+    crate::emit(crate::UserEvent::Menu("settings".into()));
 }
 
-/// The data behind the window changed elsewhere (a drink from the tray, a new
-/// day): redraw.
-pub fn refresh() {
-    if let Some(ctx) = CTX.lock().unwrap().as_ref() {
-        ctx.request_repaint();
-    }
-}
+/// The data behind the window changed elsewhere: the window re-reads it every
+/// second while it is open, so there is nothing to do.
+pub fn refresh() {}
 
 /// First launch: open the settings with a short introduction.
 pub fn welcome() {
     WELCOME.store(true, Ordering::SeqCst);
-    show();
-}
-
-fn options() -> eframe::NativeOptions {
-    eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(i18n::t().settings_title)
-            .with_inner_size([WIDTH, 700.0])
-            .with_resizable(false)
-            .with_maximize_button(false),
-        // DirectX through wgpu works on any PC (even in a VM: software WARP);
-        // plain OpenGL is missing on many Windows machines.
-        renderer: eframe::Renderer::Wgpu,
-        wgpu_options: wgpu_options(),
-        #[cfg(windows)]
-        event_loop_builder: Some(Box::new(|builder| {
-            use winit::platform::windows::EventLoopBuilderExtWindows;
-            builder.with_any_thread(true);
-        })),
-        ..Default::default()
-    }
-}
-
-fn launch() -> eframe::Result<()> {
-    eframe::run_native(
-        "Water",
-        options(),
-        Box::new(|cc| {
-            *CTX.lock().unwrap() = Some(cc.egui_ctx.clone());
-            Ok(Box::new(SettingsApp::new()))
-        }),
-    )
-}
-
-#[cfg(windows)]
-fn run() {
-    if let Err(err) = launch() {
-        // No console on Windows: leave a note next to the config instead.
-        crate::win_log(&format!("settings window failed: {err}"));
-    }
-    // The event loop can't be created twice, so after a failure there is no
-    // point in trying again: stay "started" and let `show` do nothing.
-    *CTX.lock().unwrap() = None;
-}
-
-#[cfg(not(windows))]
-fn run() {}
-
-/// Development only: show this window on a Mac (on the main thread).
-#[cfg(not(windows))]
-pub fn preview() {
-    if let Err(err) = launch() {
-        eprintln!("preview failed: {err}");
-    }
-}
-
-/// Take the best graphics adapter, but accept a software one (Windows' own
-/// "WARP", used in virtual machines) rather than giving up.
-fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
-    use eframe::wgpu::DeviceType;
-    let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
-        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _surface| {
-            adapters
-                .iter()
-                .max_by_key(|a| match a.get_info().device_type {
-                    DeviceType::DiscreteGpu => 4,
-                    DeviceType::IntegratedGpu => 3,
-                    DeviceType::VirtualGpu => 2,
-                    DeviceType::Other => 1,
-                    DeviceType::Cpu => 0,
-                })
-                .cloned()
-                .ok_or_else(|| "no graphics adapter found".to_string())
-        }));
-    }
-    options
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,215 +46,443 @@ enum Tab {
 }
 
 /// A day being corrected from the history chart.
+#[derive(Clone)]
 struct Edit {
     date: String,
     title: String,
-    drank: u32,
-    snoozed: u32,
-    dismissed: u32,
+    drank: f64,
+    snoozed: f64,
+    dismissed: f64,
 }
 
-struct SettingsApp {
+#[derive(Clone)]
+enum Message {
+    Tab(Option<Rc<str>>),
+    Tick,
+    Interval(f64),
+    Language(Option<usize>),
+    Autostart(bool),
+    Sound(bool),
+    Weekly(bool),
+    TestNotification,
+    Goal(Option<f64>),
+    StopAtGoal(bool),
+    SkipAway(bool),
+    SkipMeetings(bool),
+    QuietTime { slot: usize, end: bool, index: Option<usize> },
+    QuietDay { slot: usize, day: u8, on: Option<bool> },
+    QuietAdd,
+    QuietRemove(usize),
+    Period(Option<Rc<str>>),
+    Older,
+    Newer,
+    OpenDay(String, String, u32, u32, u32),
+    EditField(usize, Option<f64>),
+    EditClosed(ContentDialogResult),
+    AskReset,
+    ResetClosed(ContentDialogResult),
+    CloseWelcome,
+    Open(String),
+    CopyDiagnostics,
+    ShowData,
+}
+
+pub struct SettingsWindow {
     tab: Tab,
     period: Period,
     offset: u32,
     edit: Option<Edit>,
     confirm_reset: bool,
-    show_welcome: bool,
-    copied_at: Option<std::time::Instant>,
-    /// The tab the window height was last fitted to.
-    sized_for: Option<Tab>,
+    welcome: bool,
+    copied: bool,
+    timer: Option<ComponentTimer>,
 }
 
-impl SettingsApp {
-    fn new() -> Self {
+impl Component for SettingsWindow {
+    type Input = ();
+    type Message = Message;
+
+    fn create(_input: &(), context: &ComponentContext<Self>) -> Self {
+        // For the CI screenshots: start on the tab named in WATER_TAB.
+        let tab = match std::env::var("WATER_TAB").as_deref() {
+            Ok("reminders") => Tab::Reminders,
+            Ok("history") => Tab::History,
+            Ok("about") => Tab::About,
+            _ => Tab::Settings,
+        };
         Self {
-            tab: Tab::Settings,
+            tab,
             period: Period::Week,
             offset: 0,
             edit: None,
             confirm_reset: false,
-            show_welcome: WELCOME.swap(false, Ordering::SeqCst),
-            copied_at: None,
-            sized_for: None,
+            welcome: WELCOME.swap(false, Ordering::SeqCst),
+            copied: false,
+            timer: Some(context.set_timeout(Duration::from_secs(1), Message::Tick)),
         }
     }
-}
 
-fn rgb(r: u8, g: u8, b: u8) -> Color32 {
-    Color32::from_rgb(r, g, b)
-}
-
-fn blue() -> Color32 {
-    rgb(0x4d, 0xa3, 0xff)
-}
-
-fn series_color(series: usize) -> Color32 {
-    match series {
-        0 => rgb(0x4d, 0xa3, 0xff),
-        1 => rgb(0xff, 0xa8, 0x33),
-        _ => rgb(0x9a, 0xa0, 0xaa),
-    }
-}
-
-impl eframe::App for SettingsApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // The close button only hides the window; see the module comment.
-        if ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-        }
-        // Keep the "next reminder" and counters honest while the window is open.
-        ctx.request_repaint_after(std::time::Duration::from_secs(5));
-
-        // Each tab gets the height it needs, like the Mac window.
-        if self.sized_for != Some(self.tab) {
-            self.sized_for = Some(self.tab);
-            let height = match self.tab {
-                Tab::Settings => 610.0,
-                Tab::Reminders => 580.0,
-                Tab::History => 670.0,
-                Tab::About => 520.0,
-            } + if self.show_welcome { 110.0 } else { 0.0 };
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(WIDTH, height)));
-        }
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::default().inner_margin(0.0))
-            .show(ctx, |ui| {
-                draw_header(ui);
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    let s = i18n::t();
-                    for (tab, label) in [
-                        (Tab::Settings, s.tab_settings),
-                        (Tab::Reminders, s.tab_reminders),
-                        (Tab::History, s.tab_history),
-                        (Tab::About, s.tab_about),
-                    ] {
-                        ui.selectable_value(&mut self.tab, tab, label);
+    fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
+        let s = i18n::t();
+        match message {
+            Message::Tick => {
+                self.copied = false;
+                self.timer = Some(context.set_timeout(Duration::from_secs(1), Message::Tick));
+            }
+            Message::Tab(text) => {
+                let text = text.as_deref().unwrap_or_default();
+                self.tab = if text == s.tab_reminders {
+                    Tab::Reminders
+                } else if text == s.tab_history {
+                    Tab::History
+                } else if text == s.tab_about {
+                    Tab::About
+                } else {
+                    Tab::Settings
+                };
+            }
+            Message::Interval(minutes) => {
+                let secs = (minutes.round() as u64).clamp(1, 1440) * 60;
+                if let Some(app) = APP.get() {
+                    let changed = {
+                        let mut cfg = app.config.lock().unwrap();
+                        let changed = cfg.interval_secs != secs;
+                        if changed {
+                            cfg.interval_secs = secs;
+                            cfg.save();
+                        }
+                        changed
+                    };
+                    if changed {
+                        let mut timer = app.timer.lock().unwrap();
+                        timer.interval = secs;
+                        timer.remaining = secs;
+                    }
+                }
+            }
+            Message::Language(index) => {
+                let entries = language_codes();
+                if let Some(code) = index.and_then(|i| entries.get(i)).copied() {
+                    if code != i18n::choice() {
+                        with_config(|c| c.language = code.to_string());
+                        i18n::set(code);
+                        crate::language_changed();
+                    }
+                }
+            }
+            Message::Autostart(on) => {
+                if with_config(|c| std::mem::replace(&mut c.autostart, on) != on) == Some(true) {
+                    if let Err(err) = config::set_autostart(on) {
+                        crate::win_log(&format!("could not update the login item: {err}"));
+                    }
+                }
+            }
+            Message::Sound(on) => with_config(|c| c.sound = on).unwrap_or_default(),
+            Message::Weekly(on) => with_config(|c| c.weekly_summary = on).unwrap_or_default(),
+            Message::TestNotification => {
+                let (glasses, sound) = APP
+                    .get()
+                    .map(|a| {
+                        let c = a.config.lock().unwrap();
+                        (c.glasses, c.sound)
+                    })
+                    .unwrap_or((0, true));
+                crate::notify::remind(glasses, sound);
+            }
+            Message::Goal(value) => {
+                if let Some(goal) = value {
+                    let goal = (goal.round() as u32).clamp(config::MIN_GOAL, config::MAX_GOAL);
+                    with_config(|c| c.goal = goal);
+                    crate::refresh_tray();
+                }
+            }
+            Message::StopAtGoal(on) => with_config(|c| c.stop_at_goal = on).unwrap_or_default(),
+            Message::SkipAway(on) => with_config(|c| c.skip_when_away = on).unwrap_or_default(),
+            Message::SkipMeetings(on) => with_config(|c| c.skip_in_meetings = on).unwrap_or_default(),
+            Message::QuietTime { slot, end, index } => {
+                if let Some(index) = index {
+                    let minutes = time_options(None)[index.min(95)];
+                    with_config(|c| {
+                        if let Some(slot) = c.quiet_hours.get_mut(slot) {
+                            if end {
+                                slot.end = minutes;
+                            } else {
+                                slot.start = minutes;
+                            }
+                        }
+                    });
+                }
+            }
+            Message::QuietDay { slot, day, on } => {
+                with_config(|c| {
+                    if let Some(slot) = c.quiet_hours.get_mut(slot) {
+                        match on {
+                            Some(true) => slot.days |= 1 << day,
+                            _ => slot.days &= !(1 << day),
+                        }
                     }
                 });
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    egui::Frame::default().inner_margin(egui::Margin::symmetric(16, 4)).show(ui, |ui| {
-                        ui.set_width(WIDTH - 32.0);
-                        if self.show_welcome {
-                            self.welcome_card(ui);
-                        }
-                        match self.tab {
-                            Tab::Settings => settings_tab(ui),
-                            Tab::Reminders => reminders_tab(ui),
-                            Tab::History => self.history_tab(ui),
-                            Tab::About => self.about_tab(ui, ctx),
-                        }
-                        ui.add_space(12.0);
-                    });
+            }
+            Message::QuietAdd => {
+                with_config(|c| {
+                    if c.quiet_hours.len() < config::MAX_QUIET_SLOTS {
+                        c.quiet_hours.push(QuietSlot { start: 22 * 60, end: 7 * 60, days: config::ALL_DAYS });
+                    }
                 });
-            });
-
-        self.edit_window(ctx);
-        self.reset_window(ctx);
+            }
+            Message::QuietRemove(index) => {
+                with_config(|c| {
+                    if index < c.quiet_hours.len() {
+                        c.quiet_hours.remove(index);
+                    }
+                });
+            }
+            Message::Period(text) => {
+                let text = text.as_deref().unwrap_or_default();
+                self.period = if text == s.period_month {
+                    Period::Month
+                } else if text == s.period_year {
+                    Period::Year
+                } else {
+                    Period::Week
+                };
+                self.offset = 0;
+            }
+            Message::Older => self.offset += 1,
+            Message::Newer => self.offset = self.offset.saturating_sub(1),
+            Message::OpenDay(date, title, drank, snoozed, dismissed) => {
+                self.edit = Some(Edit {
+                    date,
+                    title,
+                    drank: drank as f64,
+                    snoozed: snoozed as f64,
+                    dismissed: dismissed as f64,
+                });
+            }
+            Message::EditField(series, value) => {
+                if let (Some(edit), Some(value)) = (self.edit.as_mut(), value) {
+                    let value = value.round().clamp(0.0, 999.0);
+                    match series {
+                        0 => edit.drank = value,
+                        1 => edit.snoozed = value,
+                        _ => edit.dismissed = value,
+                    }
+                }
+            }
+            Message::EditClosed(result) => {
+                if let (Some(edit), Some(app)) = (self.edit.take(), APP.get()) {
+                    if result == ContentDialogResult::Primary {
+                        app.config.lock().unwrap().set_day_counts(
+                            &edit.date,
+                            edit.drank as u32,
+                            edit.snoozed as u32,
+                            edit.dismissed as u32,
+                        );
+                        crate::refresh_tray();
+                    }
+                }
+            }
+            Message::AskReset => self.confirm_reset = true,
+            Message::ResetClosed(result) => {
+                self.confirm_reset = false;
+                if result == ContentDialogResult::Primary {
+                    crate::erase_history();
+                }
+            }
+            Message::CloseWelcome => self.welcome = false,
+            Message::Open(url) => open(&url),
+            Message::CopyDiagnostics => {
+                copy_to_clipboard(&diagnostics_text());
+                self.copied = true;
+            }
+            Message::ShowData => {
+                if let Some(dir) = Config::path().parent() {
+                    open(&dir.to_string_lossy());
+                }
+            }
+        }
     }
+
+    fn view(&self, _input: &(), context: &mut ViewContext<Self>) -> View {
+        let s = i18n::t();
+        let height = match self.tab {
+            Tab::Settings => 640.0,
+            Tab::Reminders => 650.0,
+            Tab::History => 700.0,
+            Tab::About => 560.0,
+        } + if self.welcome { 130.0 } else { 0.0 };
+        context.window_visuals(
+            WindowVisuals::new()
+                .client_size(WIDTH, height)
+                .constraints(WindowConstraints {
+                    min_width: Some(WIDTH),
+                    max_width: Some(WIDTH),
+                    ..WindowConstraints::default()
+                })
+                .maximizable(false)
+                .icon(crate::win_app::icon_path()),
+        );
+
+        let tabs = SelectorBar::new()
+            .items((
+                SelectorBarItem::new().text(s.tab_settings).is_selected(self.tab == Tab::Settings),
+                SelectorBarItem::new().text(s.tab_reminders).is_selected(self.tab == Tab::Reminders),
+                SelectorBarItem::new().text(s.tab_history).is_selected(self.tab == Tab::History),
+                SelectorBarItem::new().text(s.tab_about).is_selected(self.tab == Tab::About),
+            ))
+            .on_selected_text_changed(context.callback(Message::Tab))
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .margin(Thickness::new(0.0, 8.0, 0.0, 4.0))
+            .grid_row(1);
+
+        let mut sections: Vec<View> = Vec::new();
+        if self.welcome {
+            sections.push(self.welcome_card(context));
+        }
+        sections.extend(match self.tab {
+            Tab::Settings => settings_tab(context),
+            Tab::Reminders => reminders_tab(context),
+            Tab::History => self.history_tab(context),
+            Tab::About => self.about_tab(context),
+        });
+        let page = ScrollViewer::new()
+            .grid_row(2)
+            .content(StackPanel::new().margin(Thickness::new(16.0, 0.0, 16.0, 16.0)).children(sections));
+
+        let root = Grid::new()
+            .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
+            .children((header(), tabs, page));
+
+        let edit_dialog = self.edit_dialog(context);
+        let reset_dialog = ContentDialog::new()
+            .is_open(self.confirm_reset)
+            .title(s.reset_confirm_title)
+            .content(TextBlock::new().text(s.reset_confirm_info).text_wrapping(TextWrapping::Wrap))
+            .primary_button_text(s.reset_confirm_action)
+            .close_button_text(s.button_cancel)
+            .on_closed(context.callback(Message::ResetClosed));
+        let content = root.content_dialog(edit_dialog).content_dialog(reset_dialog);
+        context.window_frame(s.settings_title, content)
+    }
+}
+
+// ---------- small building blocks ----------
+
+fn with_config<R>(f: impl FnOnce(&mut Config) -> R) -> Option<R> {
+    let app = APP.get()?;
+    let mut cfg = app.config.lock().unwrap();
+    let result = f(&mut cfg);
+    cfg.save();
+    Some(result)
+}
+
+fn open(target: &str) {
+    let _ = std::process::Command::new("explorer.exe").arg(target).spawn();
+}
+
+fn copy_to_clipboard(text: &str) {
+    use std::{io::Write, os::windows::process::CommandExt, process::{Command, Stdio}};
+    const NO_WINDOW: u32 = 0x0800_0000;
+    if let Ok(mut child) = Command::new("clip.exe").stdin(Stdio::piped()).creation_flags(NO_WINDOW).spawn() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+}
+
+fn text(value: impl AsRef<str>) -> TextBlock {
+    TextBlock::new().text(value)
+}
+
+fn heading(value: &str) -> View {
+    text(value.to_uppercase())
+        .font_size(12.0)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .opacity(0.7)
+        .margin(Thickness::new(4.0, 16.0, 0.0, 6.0))
+        .into()
+}
+
+/// A rounded card with its rows separated by thin lines.
+fn card(rows: Vec<View>) -> View {
+    let mut children: Vec<View> = Vec::new();
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            children.push(
+                Rectangle::new()
+                    .height(1.0)
+                    .fill(ThemeBrush::CardStroke)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .into(),
+            );
+        }
+        children.push(row);
+    }
+    Border::new()
+        .background(ThemeBrush::CardBackground)
+        .border_brush(ThemeBrush::CardStroke)
+        .border_thickness(1.0)
+        .corner_radius(8.0)
+        .padding(Thickness::new(16.0, 4.0, 16.0, 4.0))
+        .content(StackPanel::new().children(children))
+        .into()
+}
+
+/// A label on the left and its control on the right.
+fn row(label: &str, control: impl Into<View>) -> View {
+    Grid::new()
+        .columns([GridLength::STAR, GridLength::Auto])
+        .margin(Thickness::new(0.0, 8.0, 0.0, 8.0))
+        .children((
+            text(label).vertical_alignment(VerticalAlignment::Center),
+            StackPanel::new()
+                .grid_column(1)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((control.into(),)),
+        ))
+        .into()
+}
+
+fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
+    ToggleSwitch::new().is_on(on).on_toggled(callback)
 }
 
 // ---------- header ----------
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
-}
-
-/// Keep the part of a convex polygon below `y` (screen coordinates, y down).
-fn clip_below(points: &[Pos2], y: f32) -> Vec<Pos2> {
-    let mut out = Vec::new();
-    for i in 0..points.len() {
-        let (a, b) = (points[i], points[(i + 1) % points.len()]);
-        let (a_in, b_in) = (a.y >= y, b.y >= y);
-        if a_in {
-            out.push(a);
-        }
-        if a_in != b_in {
-            let t = (y - a.y) / (b.y - a.y);
-            out.push(Pos2::new(a.x + (b.x - a.x) * t, y));
-        }
-    }
-    out
-}
-
-fn draw_header(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(WIDTH, HEADER_H), Sense::hover());
-    let painter = ui.painter_at(rect);
-    let (top, bottom) = (rgb(0x5c, 0xaa, 0xff), rgb(0x2a, 0x5f, 0xd6));
-
-    // Vertical gradient, in thin bands.
-    let mut y = rect.top();
-    while y < rect.bottom() {
-        let band = Rect::from_min_max(Pos2::new(rect.left(), y), Pos2::new(rect.right(), (y + 3.0).min(rect.bottom())));
-        painter.rect_filled(band, 0.0, lerp_color(top, bottom, (y - rect.top()) / rect.height()));
-        y += 3.0;
-    }
-
-    // A few translucent waves along the bottom.
-    for (k, (amp, lift, alpha, phase)) in [(4.0f32, 15.0f32, 20u8, 0.0f32), (3.0, 10.0, 20, 2.0), (2.5, 6.0, 26, 4.0)]
-        .into_iter()
-        .enumerate()
-    {
-        let mut x = rect.left();
-        while x < rect.right() {
-            let t = (x - rect.left()) / WIDTH;
-            let wave = rect.bottom() - lift + amp * (t * 6.0 + phase + k as f32).sin();
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(x, wave), Pos2::new(x + 2.0, rect.bottom())),
-                0.0,
-                Color32::from_white_alpha(alpha),
-            );
-            x += 2.0;
-        }
-    }
-
+/// The banner: the droplet filled to today's progress over soft waves, with the
+/// caption and the streak on top.
+fn header() -> View {
+    let s = i18n::t();
     let (glasses, goal) = APP
         .get()
         .map(|a| {
-            let cfg = a.config.lock().unwrap();
-            (cfg.glasses, cfg.goal.max(1))
+            let c = a.config.lock().unwrap();
+            (c.glasses, c.goal.max(1))
         })
         .unwrap_or((0, 8));
-
-    // The droplet, filled to today's progress.
-    let size = 76.0;
-    let (cx, base) = (rect.center().x, rect.top() + 14.0 + size);
-    let outline: Vec<Pos2> = icon::polygon()
-        .iter()
-        .map(|&(ux, uy)| Pos2::new(cx - size / 2.0 + ux as f32 * size, base - uy as f32 * size))
-        .collect();
-    painter.add(Shape::convex_polygon(outline.clone(), Color32::from_white_alpha(70), Stroke::new(2.0_f32, Color32::from_white_alpha(220))));
-    let progress = (glasses as f32 / goal as f32).clamp(0.0, 1.0);
-    if progress > 0.0 {
-        let level = base - size * (0.02 + 0.8 * progress);
-        let water = clip_below(&outline, level);
-        if water.len() >= 3 {
-            painter.add(Shape::convex_polygon(water, Color32::from_white_alpha(235), Stroke::NONE));
-        }
-    }
-
-    let s = i18n::t();
-    let caption = format!("{} / {}  {}", glasses, goal, s.settings_today);
-    let caption_at = Pos2::new(cx, rect.bottom() - 46.0);
-    // A soft shadow keeps the text readable over the waves.
-    painter.text(caption_at + Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, &caption, FontId::proportional(17.0), Color32::from_black_alpha(70));
-    painter.text(caption_at, Align2::CENTER_CENTER, caption, FontId::proportional(17.0), Color32::WHITE);
+    let picture = Image::new()
+        .source_data(EncodedImage::new(banner::render(glasses, goal)))
+        .stretch(Stretch::Fill)
+        .width(WIDTH)
+        .height(HEADER_H);
     let streak = streak_text();
-    if !streak.is_empty() {
-        painter.text(
-            Pos2::new(cx, rect.bottom() - 27.0),
-            Align2::CENTER_CENTER,
-            streak,
-            FontId::proportional(12.0),
-            Color32::from_white_alpha(220),
-        );
-    }
+    let caption = StackPanel::new()
+        .vertical_alignment(VerticalAlignment::Bottom)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .margin(Thickness::new(0.0, 0.0, 0.0, 14.0))
+        .children((
+            text(format!("{glasses} / {goal}  {}", s.settings_today))
+                .font_size(18.0)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Color::rgb(255, 255, 255))
+                .horizontal_alignment(HorizontalAlignment::Center),
+            text(streak)
+                .font_size(12.0)
+                .foreground(Color::argb(220, 255, 255, 255))
+                .horizontal_alignment(HorizontalAlignment::Center),
+        ));
+    Grid::new().grid_row(0).children((picture, caption)).into()
 }
 
 fn streak_text() -> String {
@@ -368,293 +498,218 @@ fn streak_text() -> String {
     }
 }
 
-// ---------- shared bits ----------
-
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(8.0);
-    ui.label(RichText::new(text.to_uppercase()).size(11.0).strong().weak());
-    ui.add_space(2.0);
-}
-
-/// One labelled row inside a card.
-fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.0);
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), add);
-    });
-}
-
-fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::group(ui.style())
-        .inner_margin(egui::Margin::symmetric(12, 6))
-        .corner_radius(10.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
-}
-
-fn with_config<R>(f: impl FnOnce(&mut Config) -> R) -> Option<R> {
-    let app = APP.get()?;
-    let mut cfg = app.config.lock().unwrap();
-    let result = f(&mut cfg);
-    cfg.save();
-    Some(result)
-}
-
-fn open_url(url: &str) {
-    let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
-}
-
 // ---------- Settings tab ----------
 
-fn settings_tab(ui: &mut egui::Ui) {
+/// "Automatic" and every language, in the order of the pop-up on the Mac.
+fn language_codes() -> Vec<&'static str> {
+    i18n::menu_entries()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            i18n::Entry::Auto => Some("auto"),
+            i18n::Entry::Language(code) => Some(code),
+            i18n::Entry::Separator => None,
+        })
+        .collect()
+}
+
+fn settings_tab(context: &mut ViewContext<SettingsWindow>) -> Vec<View> {
     let s = i18n::t();
-    let Some(app) = APP.get() else { return };
+    let Some(app) = APP.get() else { return Vec::new() };
     let cfg = app.config.lock().unwrap().clone();
+    let minutes = (cfg.interval_secs / 60).clamp(1, 1440) as f64;
 
-    heading(ui, s.settings_section_frequency);
-    card(ui, |ui| {
-        let mut minutes = (cfg.interval_secs / 60).clamp(1, 1440) as f64;
-        ui.horizontal(|ui| {
-            ui.label(s.settings_interval);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(format!("{} {}", minutes as u64, s.settings_minutes)).color(blue()).strong());
-            });
-        });
-        ui.spacing_mut().slider_width = ui.available_width() - 8.0;
-        let changed = ui
-            .add(egui::Slider::new(&mut minutes, 5.0..=180.0).step_by(5.0).show_value(false))
-            .changed();
-        if changed {
-            let secs = minutes as u64 * 60;
-            with_config(|c| c.interval_secs = secs);
-            let mut timer = app.timer.lock().unwrap();
-            timer.interval = secs;
-            timer.remaining = secs;
-        }
-    });
+    let codes = language_codes();
+    let names: Vec<String> = codes
+        .iter()
+        .map(|c| if *c == "auto" { s.lang_auto.to_string() } else { i18n::native_name(c).to_string() })
+        .collect();
+    let selected = codes.iter().position(|c| *c == i18n::choice());
 
-    heading(ui, s.settings_section_general);
-    card(ui, |ui| {
-        row(ui, s.settings_language, |ui| {
-            let current = i18n::choice();
-            let shown = if current == "auto" { s.lang_auto } else { i18n::native_name(current) };
-            let mut picked: Option<&'static str> = None;
-            egui::ComboBox::from_id_salt("language").selected_text(shown).show_ui(ui, |ui| {
-                for entry in i18n::menu_entries() {
-                    match entry {
-                        i18n::Entry::Auto => {
-                            if ui.selectable_label(current == "auto", s.lang_auto).clicked() {
-                                picked = Some("auto");
-                            }
-                        }
-                        i18n::Entry::Language(code) => {
-                            if ui.selectable_label(current == code, i18n::native_name(code)).clicked() {
-                                picked = Some(code);
-                            }
-                        }
-                        i18n::Entry::Separator => {
-                            ui.separator();
-                        }
-                    }
-                }
-            });
-            if let Some(code) = picked {
-                if code != current {
-                    with_config(|c| c.language = code.to_string());
-                    i18n::set(code);
-                    crate::language_changed();
-                }
-            }
-        });
-        ui.separator();
-        let mut autostart = cfg.autostart;
-        row(ui, s.settings_autostart, |ui| {
-            if ui.checkbox(&mut autostart, "").changed() {
-                with_config(|c| c.autostart = autostart);
-                if let Err(err) = config::set_autostart(autostart) {
-                    eprintln!("could not update login item: {err}");
-                }
-            }
-        });
-    });
-
-    heading(ui, s.settings_section_notifications);
-    card(ui, |ui| {
-        let mut sound = cfg.sound;
-        row(ui, s.settings_sound, |ui| {
-            if ui.checkbox(&mut sound, "").changed() {
-                with_config(|c| c.sound = sound);
-            }
-        });
-        ui.separator();
-        let mut weekly = cfg.weekly_summary;
-        row(ui, s.settings_weekly, |ui| {
-            if ui.checkbox(&mut weekly, "").changed() {
-                with_config(|c| c.weekly_summary = weekly);
-            }
-        });
-        ui.separator();
-        row(ui, s.settings_test, |ui| {
-            if ui.button(s.settings_test_action).clicked() {
-                crate::notify::remind(cfg.glasses, cfg.sound);
-            }
-        });
-    });
+    vec![
+        heading(s.settings_section_frequency),
+        card(vec![Grid::new()
+            .margin(Thickness::new(0.0, 8.0, 0.0, 8.0))
+            .rows([GridLength::Auto, GridLength::Auto])
+            .children((
+                Grid::new().columns([GridLength::STAR, GridLength::Auto]).children((
+                    text(s.settings_interval),
+                    text(format!("{} {}", minutes as u64, s.settings_minutes))
+                        .grid_column(1)
+                        .foreground(ThemeBrush::Accent),
+                )),
+                Slider::new()
+                    .grid_row(1)
+                    .minimum(5.0)
+                    .maximum(180.0)
+                    .step_frequency(5.0)
+                    .value(minutes.clamp(5.0, 180.0))
+                    .on_value_changed(context.callback(Message::Interval)),
+            ))
+            .into()]),
+        heading(s.settings_section_general),
+        card(vec![
+            row(
+                s.settings_language,
+                ComboBox::new()
+                    .items_source(names)
+                    .selected_index(selected)
+                    .width(190.0)
+                    .on_selection_changed(context.callback(Message::Language)),
+            ),
+            row(s.settings_autostart, switch(cfg.autostart, context.callback(Message::Autostart))),
+        ]),
+        heading(s.settings_section_notifications),
+        card(vec![
+            row(s.settings_sound, switch(cfg.sound, context.callback(Message::Sound))),
+            row(s.settings_weekly, switch(cfg.weekly_summary, context.callback(Message::Weekly))),
+            row(
+                s.settings_test,
+                Button::new().content(s.settings_test_action).on_click(context.message(Message::TestNotification)),
+            ),
+        ]),
+    ]
 }
 
 // ---------- Reminders tab ----------
 
-fn reminders_tab(ui: &mut egui::Ui) {
-    let s = i18n::t();
-    let Some(app) = APP.get() else { return };
-    let cfg = app.config.lock().unwrap().clone();
-
-    card(ui, |ui| {
-        let mut goal = cfg.goal;
-        row(ui, s.settings_goal, |ui| {
-            if ui
-                .add(egui::DragValue::new(&mut goal).range(config::MIN_GOAL..=config::MAX_GOAL).speed(0.1))
-                .changed()
-            {
-                with_config(|c| c.goal = goal);
-                refresh();
-                crate::refresh_tray();
-            }
-        });
-        ui.separator();
-        let mut stop = cfg.stop_at_goal;
-        row(ui, s.settings_goal_stop, |ui| {
-            if ui.checkbox(&mut stop, "").changed() {
-                with_config(|c| c.stop_at_goal = stop);
-            }
-        });
-    });
-
-    ui.add_space(6.0);
-    card(ui, |ui| {
-        let mut away = cfg.skip_when_away;
-        row(ui, s.skip_away, |ui| {
-            if ui.checkbox(&mut away, "").changed() {
-                with_config(|c| c.skip_when_away = away);
-            }
-        });
-        ui.separator();
-        let mut meetings = cfg.skip_in_meetings;
-        row(ui, s.skip_meetings, |ui| {
-            if ui.checkbox(&mut meetings, "").changed() {
-                with_config(|c| c.skip_in_meetings = meetings);
-            }
-        });
-    });
-
-    heading(ui, s.quiet_title);
-    let mut slots = cfg.quiet_hours.clone();
-    let mut changed = false;
-    let mut remove: Option<usize> = None;
-    card(ui, |ui| {
-        if slots.is_empty() {
-            ui.label(RichText::new(s.quiet_empty).weak());
-        }
-        for (i, slot) in slots.iter_mut().enumerate() {
-            if i > 0 {
-                ui.separator();
-            }
-            ui.horizontal(|ui| {
-                ui.label(s.quiet_start);
-                changed |= time_picker(ui, &mut slot.start, ("start", i));
-                ui.label(s.quiet_end);
-                changed |= time_picker(ui, &mut slot.end, ("end", i));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("✕").on_hover_text(s.quiet_remove).clicked() {
-                        remove = Some(i);
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                for day in 0..7u8 {
-                    let on = slot.days & (1 << day) != 0;
-                    let short: String = s.weekdays[day as usize].chars().take(3).collect();
-                    if ui.selectable_label(on, short).clicked() {
-                        slot.days ^= 1 << day;
-                        changed = true;
-                    }
-                }
-            });
-        }
-    });
-    if let Some(i) = remove {
-        slots.remove(i);
-        changed = true;
-    }
-    if slots.len() < config::MAX_QUIET_SLOTS {
-        ui.add_space(4.0);
-        if ui.button(s.quiet_add).clicked() {
-            slots.push(QuietSlot { start: 22 * 60, end: 7 * 60, days: config::ALL_DAYS });
-            changed = true;
+/// Every quarter of an hour, plus `extra` when a slot has some other time.
+fn time_options(extra: Option<u16>) -> Vec<u16> {
+    let mut options: Vec<u16> = (0..96).map(|i| i * 15).collect();
+    if let Some(value) = extra {
+        if !options.contains(&value) {
+            options.push(value);
+            options.sort_unstable();
         }
     }
-    if changed {
-        with_config(|c| c.quiet_hours = slots);
-    }
+    options
 }
 
-/// Hours and minutes (minutes since midnight). Returns true when changed.
-fn time_picker(ui: &mut egui::Ui, minutes: &mut u16, id: (&str, usize)) -> bool {
-    let (mut h, mut m) = (*minutes / 60, *minutes % 60);
-    let mut changed = false;
-    ui.push_id(id, |ui| {
-        changed |= ui.add(egui::DragValue::new(&mut h).range(0..=23).custom_formatter(|v, _| format!("{:02}", v as u32))).changed();
-        ui.label(":");
-        changed |= ui
-            .add(egui::DragValue::new(&mut m).range(0..=55).speed(0.5).custom_formatter(|v, _| format!("{:02}", v as u32)))
-            .changed();
-    });
-    if changed {
-        *minutes = h * 60 + m;
+fn time_label(minutes: u16) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn reminders_tab(context: &mut ViewContext<SettingsWindow>) -> Vec<View> {
+    let s = i18n::t();
+    let Some(app) = APP.get() else { return Vec::new() };
+    let cfg = app.config.lock().unwrap().clone();
+
+    let mut views: Vec<View> = vec![
+        card(vec![
+            row(
+                s.settings_goal,
+                NumberBox::new()
+                    .minimum(config::MIN_GOAL as f64)
+                    .maximum(config::MAX_GOAL as f64)
+                    .small_change(1.0)
+                    .value(Some(cfg.goal as f64))
+                    .width(110.0)
+                    .on_value_changed(context.callback(Message::Goal)),
+            ),
+            row(s.settings_goal_stop, switch(cfg.stop_at_goal, context.callback(Message::StopAtGoal))),
+        ]),
+        card(vec![
+            row(s.skip_away, switch(cfg.skip_when_away, context.callback(Message::SkipAway))),
+            row(s.skip_meetings, switch(cfg.skip_in_meetings, context.callback(Message::SkipMeetings))),
+        ]),
+        heading(s.quiet_title),
+    ];
+
+    if cfg.quiet_hours.is_empty() {
+        views.push(text(s.quiet_empty).opacity(0.7).margin(Thickness::new(4.0, 0.0, 0.0, 8.0)).into());
     }
-    changed
+    for (i, slot) in cfg.quiet_hours.iter().enumerate() {
+        let time_box = |end: bool, value: u16, context: &mut ViewContext<SettingsWindow>| {
+            let options = time_options(Some(value));
+            let selected = options.iter().position(|o| *o == value);
+            let labels: Vec<String> = options.iter().map(|m| time_label(*m)).collect();
+            ComboBox::new()
+                .items_source(labels)
+                .selected_index(selected)
+                .width(110.0)
+                .on_selection_changed(context.callback(move |index| Message::QuietTime { slot: i, end, index }))
+        };
+        let days: Vec<View> = (0..7u8)
+            .map(|day| {
+                let name: String = s.weekdays[day as usize].chars().take(3).collect();
+                ToggleButton::new()
+                    .content(name)
+                    .is_checked(Some(slot.days & (1 << day) != 0))
+                    .on_is_checked_changed(context.callback(move |on| Message::QuietDay { slot: i, day, on }))
+                    .into()
+            })
+            .collect();
+        views.push(card(vec![
+            row(s.quiet_start, time_box(false, slot.start, context)),
+            row(s.quiet_end, time_box(true, slot.end, context)),
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::Auto])
+                .margin(Thickness::new(0.0, 8.0, 0.0, 8.0))
+                .children((
+                    StackPanel::new().orientation(Orientation::Horizontal).spacing(2.0).children(days),
+                    Button::new()
+                        .grid_column(1)
+                        .content(s.quiet_remove)
+                        .on_click(context.message(Message::QuietRemove(i))),
+                ))
+                .into(),
+        ]));
+        views.push(Rectangle::new().height(8.0).into());
+    }
+    if cfg.quiet_hours.len() < config::MAX_QUIET_SLOTS {
+        views.push(Button::new().content(s.quiet_add).on_click(context.message(Message::QuietAdd)).into());
+    }
+    views
 }
 
 // ---------- History tab ----------
 
-impl SettingsApp {
-    fn history_tab(&mut self, ui: &mut egui::Ui) {
+const DRANK: Color = Color::rgb(0x4d, 0xa3, 0xff);
+const SNOOZED: Color = Color::rgb(0xff, 0xa8, 0x33);
+const DISMISSED: Color = Color::rgb(0x9a, 0xa0, 0xaa);
+
+fn series_color(series: usize) -> Color {
+    match series {
+        0 => DRANK,
+        1 => SNOOZED,
+        _ => DISMISSED,
+    }
+}
+
+impl SettingsWindow {
+    fn history_tab(&self, context: &mut ViewContext<Self>) -> Vec<View> {
         let s = i18n::t();
-        let Some(app) = APP.get() else { return };
+        let Some(app) = APP.get() else { return Vec::new() };
         let goal = app.config.lock().unwrap().goal;
         let stored = store::global().lock().unwrap().load();
         let data = history::Data { drank: &stored.drank, snoozed: &stored.snoozed, dismissed: &stored.dismissed };
         let view = history::build(&data, self.period, self.offset, history::today(), goal, s);
 
-        ui.horizontal(|ui| {
-            for (period, label) in [(Period::Week, s.period_week), (Period::Month, s.period_month), (Period::Year, s.period_year)] {
-                if ui.selectable_value(&mut self.period, period, label).clicked() {
-                    self.offset = 0;
-                }
-            }
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if ui.button("◀").on_hover_text(s.hist_prev).clicked() {
-                self.offset += 1;
-            }
-            ui.label(RichText::new(&view.title).strong());
-            if ui.add_enabled(view.can_next, egui::Button::new("▶")).on_hover_text(s.hist_next).clicked() {
-                self.offset = self.offset.saturating_sub(1);
-            }
-        });
-        ui.add_space(6.0);
+        let period_bar = SelectorBar::new()
+            .items((
+                SelectorBarItem::new().text(s.period_week).is_selected(self.period == Period::Week),
+                SelectorBarItem::new().text(s.period_month).is_selected(self.period == Period::Month),
+                SelectorBarItem::new().text(s.period_year).is_selected(self.period == Period::Year),
+            ))
+            .on_selected_text_changed(context.callback(Message::Period))
+            .margin(Thickness::new(0.0, 4.0, 0.0, 4.0));
 
-        // Stacked bars: drank at the bottom, then snoozed, then dismissed.
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(WIDTH - 32.0, 170.0), Sense::click());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 8.0, ui.visuals().extreme_bg_color);
-        let plot = rect.shrink2(Vec2::new(8.0, 14.0));
-        let label_h = 14.0;
-        let chart = Rect::from_min_max(plot.min, Pos2::new(plot.max.x, plot.max.y - label_h));
+        let nav = Grid::new()
+            .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+            .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
+            .children((
+                Button::new().content("◀").on_click(context.message(Message::Older)).tooltip(s.hist_prev),
+                text(&view.title)
+                    .grid_column(1)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center),
+                // Disabled when there is nothing newer: the click is ignored by the state.
+                Button::new()
+                    .grid_column(2)
+                    .content("▶")
+                    .on_click(context.message(if view.can_next { Message::Newer } else { Message::Tick })),
+            ));
+
         let tallest = view
             .bars
             .iter()
@@ -662,226 +717,215 @@ impl SettingsApp {
             .max()
             .unwrap_or(0)
             .max(view.goal.unwrap_or(0))
-            .max(1) as f32;
-        let n = view.bars.len().max(1) as f32;
-        let slot_w = chart.width() / n;
+            .max(1) as f64;
+        let label_h = 18.0;
+        let plot_h = CHART_H - label_h;
+        let slot_w = CHART_W / view.bars.len().max(1) as f64;
         let bar_w = (slot_w * 0.7).max(1.0);
-        let hover = response.hover_pos();
-        let mut hovered: Option<usize> = None;
+        let mut layers: Vec<View> = Vec::new();
+        let step = if view.bars.len() > 12 { 5 } else { 1 };
         for (i, bar) in view.bars.iter().enumerate() {
-            let x = chart.left() + slot_w * i as f32 + (slot_w - bar_w) / 2.0;
-            let slot_rect = Rect::from_min_max(Pos2::new(chart.left() + slot_w * i as f32, rect.top()), Pos2::new(chart.left() + slot_w * (i as f32 + 1.0), rect.bottom()));
-            if hover.is_some_and(|p| slot_rect.contains(p)) {
-                hovered = Some(i);
-                painter.rect_filled(slot_rect, 4.0, Color32::from_white_alpha(10));
-            }
-            let mut y = chart.bottom();
+            let x = slot_w * i as f64;
+            let bar_x = x + (slot_w - bar_w) / 2.0;
+            let mut y = plot_h;
             for (series, count) in [(0, bar.drank), (1, bar.snoozed), (2, bar.dismissed)] {
                 if count == 0 {
                     continue;
                 }
-                let h = chart.height() * count as f32 / tallest;
-                painter.rect_filled(Rect::from_min_max(Pos2::new(x, y - h), Pos2::new(x + bar_w, y)), 2.0, series_color(series));
+                let h = plot_h * count as f64 / tallest;
+                layers.push(
+                    Rectangle::new()
+                        .canvas_left(bar_x)
+                        .canvas_top(y - h)
+                        .width(bar_w)
+                        .height(h)
+                        .radius_x(2.0)
+                        .radius_y(2.0)
+                        .fill(series_color(series))
+                        .into(),
+                );
                 y -= h;
             }
             if bar.future {
-                painter.rect_stroke(
-                    Rect::from_min_max(Pos2::new(x, chart.bottom() - 3.0), Pos2::new(x + bar_w, chart.bottom())),
-                    1.0,
-                    Stroke::new(1.0_f32, Color32::from_white_alpha(40)),
-                    egui::StrokeKind::Inside,
+                layers.push(
+                    Rectangle::new()
+                        .canvas_left(bar_x)
+                        .canvas_top(plot_h - 3.0)
+                        .width(bar_w)
+                        .height(3.0)
+                        .fill(Color::argb(60, 128, 128, 128))
+                        .into(),
                 );
             }
-            // Few labels, or they collide.
-            let step = if view.bars.len() > 12 { 5 } else { 1 };
             if i % step == 0 || bar.current {
-                let color = if bar.current { blue() } else { ui.visuals().weak_text_color() };
-                painter.text(
-                    Pos2::new(x + bar_w / 2.0, plot.max.y),
-                    Align2::CENTER_BOTTOM,
-                    &bar.label,
-                    FontId::proportional(10.0),
-                    color,
+                layers.push(
+                    text(&bar.label)
+                        .font_size(10.0)
+                        .opacity(if bar.current { 1.0 } else { 0.6 })
+                        .canvas_left(x)
+                        .canvas_top(plot_h + 2.0)
+                        .width(slot_w)
+                        .text_alignment(TextAlignment::Center)
+                        .into(),
                 );
             }
+            // A see-through hit area per slot for the hover bubble and the click.
+            let tip = format!(
+                "{}\n{}: {}\n{}: {}\n{}: {}",
+                bar.title, s.hist_drank, bar.drank, s.hist_snoozed, bar.snoozed, s.hist_dismissed, bar.dismissed
+            );
+            let mut slot = Border::new()
+                .canvas_left(x)
+                .canvas_top(0.0)
+                .width(slot_w)
+                .height(CHART_H)
+                .background(Color::argb(1, 0, 0, 0));
+            if let (false, Some(date)) = (bar.future, bar.date.clone()) {
+                let (title, drank, snoozed, dismissed) = (bar.title.clone(), bar.drank, bar.snoozed, bar.dismissed);
+                slot = slot.on_pointer_pressed(context.callback(move |_: PointerEventInfo| {
+                    Message::OpenDay(date.clone(), title.clone(), drank, snoozed, dismissed)
+                }));
+            }
+            layers.push(if bar.future { slot.into() } else { slot.tooltip(tip) });
         }
         if let Some(goal) = view.goal {
-            let y = chart.bottom() - chart.height() * goal as f32 / tallest;
-            painter.hline(chart.x_range(), y, Stroke::new(1.0_f32, Color32::from_white_alpha(60)));
+            layers.push(
+                Rectangle::new()
+                    .canvas_left(0.0)
+                    .canvas_top(plot_h - plot_h * goal as f64 / tallest)
+                    .width(CHART_W)
+                    .height(1.0)
+                    .fill(Color::argb(90, 128, 128, 128))
+                    .into(),
+            );
         }
-        if let Some(i) = hovered {
-            let bar = &view.bars[i];
-            if !bar.future {
-                response.clone().on_hover_ui_at_pointer(|ui| {
-                    ui.label(RichText::new(&bar.title).strong());
-                    ui.label(format!("{}: {}", s.hist_drank, bar.drank));
-                    ui.label(format!("{}: {}", s.hist_snoozed, bar.snoozed));
-                    ui.label(format!("{}: {}", s.hist_dismissed, bar.dismissed));
-                });
-            }
-            if response.clicked() {
-                if let Some(date) = &bar.date {
-                    self.edit = Some(Edit {
-                        date: date.clone(),
-                        title: bar.title.clone(),
-                        drank: bar.drank,
-                        snoozed: bar.snoozed,
-                        dismissed: bar.dismissed,
-                    });
-                }
-            }
-        }
+        let chart = Border::new()
+            .background(ThemeBrush::CardBackground)
+            .border_brush(ThemeBrush::CardStroke)
+            .border_thickness(1.0)
+            .corner_radius(8.0)
+            .padding(8.0)
+            .content(Canvas::new().width(CHART_W - 16.0).height(CHART_H).children(layers));
 
-        ui.add_space(8.0);
-        card(ui, |ui| {
-            row(ui, s.hist_avg, |ui| {
-                ui.label(format!("{:.1}", view.average));
-            });
-            for (series, label, value) in [(0, s.hist_drank, view.drank), (1, s.hist_snoozed, view.snoozed), (2, s.hist_dismissed, view.dismissed)] {
-                ui.separator();
-                row(ui, label, |ui| {
-                    ui.label(RichText::new(value.to_string()).strong());
-                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 4.5, series_color(series));
-                });
-            }
-        });
-        ui.add_space(6.0);
-        ui.label(RichText::new(s.hist_edit_hint).weak().size(11.0));
-        ui.add_space(8.0);
-        if ui.button(s.settings_reset).clicked() {
-            self.confirm_reset = true;
-        }
+        let legend = |series: usize, label: &str, value: u32| -> View {
+            row(
+                label,
+                StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
+                    text(value.to_string()).font_weight(FontWeight::SEMI_BOLD),
+                    Ellipse::new().width(10.0).height(10.0).fill(series_color(series)).vertical_alignment(VerticalAlignment::Center),
+                )),
+            )
+        };
+        let totals = card(vec![
+            row(s.hist_avg, text(format!("{:.1}", view.average))),
+            legend(0, s.hist_drank, view.drank),
+            legend(1, s.hist_snoozed, view.snoozed),
+            legend(2, s.hist_dismissed, view.dismissed),
+        ]);
+
+        vec![
+            period_bar.into(),
+            nav.into(),
+            chart.into(),
+            Rectangle::new().height(10.0).into(),
+            totals,
+            text(s.hist_edit_hint).font_size(11.0).opacity(0.7).margin(Thickness::new(4.0, 8.0, 0.0, 8.0)).into(),
+            Button::new().content(s.settings_reset).on_click(context.message(Message::AskReset)).into(),
+        ]
     }
 
-    /// Correct the three counts of one day.
-    fn edit_window(&mut self, ctx: &egui::Context) {
+    fn edit_dialog(&self, context: &mut ViewContext<Self>) -> ContentDialog {
         let s = i18n::t();
-        let Some(edit) = self.edit.as_mut() else { return };
-        let (mut save, mut cancel) = (false, false);
-        egui::Window::new(&edit.title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(s.edit_day_info);
-                ui.add_space(6.0);
-                for (series, label, value) in [
-                    (0, s.hist_drank, &mut edit.drank),
-                    (1, s.hist_snoozed, &mut edit.snoozed),
-                    (2, s.hist_dismissed, &mut edit.dismissed),
-                ] {
-                    ui.horizontal(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 4.5, series_color(series));
-                        ui.label(label);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add(egui::DragValue::new(value).range(0..=999));
-                        });
-                    });
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    save = ui.button(s.button_save).clicked();
-                    cancel = ui.button(s.button_cancel).clicked();
-                });
-            });
-        if save {
-            if let (Some(edit), Some(app)) = (self.edit.take(), APP.get()) {
-                app.config.lock().unwrap().set_day_counts(&edit.date, edit.drank, edit.snoozed, edit.dismissed);
-                crate::refresh_tray();
-            }
-        } else if cancel {
-            self.edit = None;
-        }
+        let edit = self.edit.clone();
+        let field = |series: usize, label: &str, value: f64, context: &mut ViewContext<Self>| -> View {
+            row(
+                label,
+                NumberBox::new()
+                    .minimum(0.0)
+                    .maximum(999.0)
+                    .small_change(1.0)
+                    .value(Some(value))
+                    .width(110.0)
+                    .on_value_changed(context.callback(move |v| Message::EditField(series, v))),
+            )
+        };
+        let (title, drank, snoozed, dismissed) = edit
+            .as_ref()
+            .map(|e| (e.title.clone(), e.drank, e.snoozed, e.dismissed))
+            .unwrap_or_default();
+        ContentDialog::new()
+            .is_open(edit.is_some())
+            .title(title)
+            .content(StackPanel::new().children(vec![
+                text(s.edit_day_info).text_wrapping(TextWrapping::Wrap).into(),
+                field(0, s.hist_drank, drank, context),
+                field(1, s.hist_snoozed, snoozed, context),
+                field(2, s.hist_dismissed, dismissed, context),
+            ]))
+            .primary_button_text(s.button_save)
+            .close_button_text(s.button_cancel)
+            .on_closed(context.callback(Message::EditClosed))
     }
 
-    /// "Erase all history?" confirmation.
-    fn reset_window(&mut self, ctx: &egui::Context) {
-        if !self.confirm_reset {
-            return;
-        }
+    fn welcome_card(&self, context: &mut ViewContext<Self>) -> View {
         let s = i18n::t();
-        egui::Window::new(s.reset_confirm_title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.set_max_width(300.0);
-                ui.label(s.reset_confirm_info);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button(s.reset_confirm_action).clicked() {
-                        crate::erase_history();
-                        self.confirm_reset = false;
-                    }
-                    if ui.button(s.button_cancel).clicked() {
-                        self.confirm_reset = false;
-                    }
-                });
-            });
-    }
-
-    fn welcome_card(&mut self, ui: &mut egui::Ui) {
-        let s = i18n::t();
-        card(ui, |ui| {
-            ui.label(RichText::new(s.welcome_title).strong());
-            ui.label(s.welcome_body);
-            ui.add_space(4.0);
-            if ui.button(s.welcome_ok).clicked() {
-                self.show_welcome = false;
-            }
-        });
-        ui.add_space(6.0);
+        Border::new()
+            .background(ThemeBrush::CardBackground)
+            .border_brush(ThemeBrush::Accent)
+            .border_thickness(1.0)
+            .corner_radius(8.0)
+            .padding(16.0)
+            .margin(Thickness::new(0.0, 12.0, 0.0, 0.0))
+            .content(StackPanel::new().spacing(6.0).children((
+                text(s.welcome_title).font_weight(FontWeight::SEMI_BOLD),
+                text(s.welcome_body).text_wrapping(TextWrapping::Wrap),
+                Button::new().content(s.welcome_ok).on_click(context.message(Message::CloseWelcome)),
+            )))
+            .into()
     }
 
     // ---------- About tab ----------
 
-    fn about_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn about_tab(&self, context: &mut ViewContext<Self>) -> Vec<View> {
         let s = i18n::t();
-        ui.vertical_centered(|ui| {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Water").size(22.0).strong());
-            ui.label(RichText::new(s.about_tagline).weak());
-        });
-        ui.add_space(10.0);
-        card(ui, |ui| {
-            row(ui, s.about_version, |ui| {
-                ui.label(env!("CARGO_PKG_VERSION"));
-            });
-            ui.separator();
-            row(ui, s.about_updates, |ui| {
-                if ui.button(s.about_check).clicked() {
-                    open_url(&format!("{REPO_URL}/releases"));
-                }
-            });
-            ui.separator();
-            row(ui, s.about_support, |ui| {
-                if ui.button(s.about_issue).clicked() {
-                    open_url(&format!("{REPO_URL}/issues"));
-                }
-            });
-            ui.separator();
-            let recently = self.copied_at.is_some_and(|t| t.elapsed().as_secs() < 2);
-            row(ui, s.about_diag, |ui| {
-                if ui.button(if recently { s.about_copied } else { s.about_copy }).clicked() {
-                    ctx.copy_text(diagnostics_text());
-                    self.copied_at = Some(std::time::Instant::now());
-                }
-            });
-            ui.separator();
-            row(ui, s.about_data, |ui| {
-                if ui.button(s.about_reveal).clicked() {
-                    if let Some(dir) = Config::path().parent() {
-                        let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
-                    }
-                }
-            });
-        });
-        ui.add_space(8.0);
-        ui.vertical_centered(|ui| {
-            ui.label(RichText::new(format!("{} · github.com/mattiamalonni/water", s.about_license)).weak().size(11.0));
-        });
+        let repo = "https://github.com/mattiamalonni/water";
+        vec![
+            text("Water")
+                .font_size(24.0)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .margin(Thickness::new(0.0, 20.0, 0.0, 0.0))
+                .into(),
+            text(s.about_tagline)
+                .opacity(0.7)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .margin(Thickness::new(0.0, 2.0, 0.0, 16.0))
+                .into(),
+            card(vec![
+                row(s.about_version, text(env!("CARGO_PKG_VERSION"))),
+                row(
+                    s.about_updates,
+                    Button::new().content(s.about_check).on_click(context.message(Message::Open(format!("{repo}/releases")))),
+                ),
+                row(
+                    s.about_support,
+                    Button::new().content(s.about_issue).on_click(context.message(Message::Open(format!("{repo}/issues")))),
+                ),
+                row(
+                    s.about_diag,
+                    Button::new()
+                        .content(if self.copied { s.about_copied } else { s.about_copy })
+                        .on_click(context.message(Message::CopyDiagnostics)),
+                ),
+                row(s.about_data, Button::new().content(s.about_reveal).on_click(context.message(Message::ShowData))),
+            ]),
+            text(format!("{} · github.com/mattiamalonni/water", s.about_license))
+                .font_size(11.0)
+                .opacity(0.7)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .margin(Thickness::new(0.0, 12.0, 0.0, 0.0))
+                .into(),
+        ]
     }
 }
 
@@ -906,4 +950,133 @@ fn diagnostics_text() -> String {
         lines.push(format!("days with data: {}", store::global().lock().unwrap().day_count()));
     }
     lines.join("\n")
+}
+
+/// The banner picture, drawn in software (no drawing API for a gradient with a
+/// partly filled droplet in the UI toolkit) and handed over as a BMP.
+mod banner {
+    use crate::icon;
+
+    const W: usize = 840;
+    const H: usize = 340;
+
+    fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    }
+
+    fn blend(px: &mut [f32; 3], color: [f32; 3], alpha: f32) {
+        *px = mix(*px, color, alpha);
+    }
+
+    /// Is `(x, y)` inside the polygon (even-odd rule)?
+    fn inside(polygon: &[(f32, f32)], x: f32, y: f32) -> bool {
+        let mut inside = false;
+        let mut j = polygon.len() - 1;
+        for i in 0..polygon.len() {
+            let (xi, yi) = polygon[i];
+            let (xj, yj) = polygon[j];
+            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    pub fn render(glasses: u32, goal: u32) -> Vec<u8> {
+        let (top, bottom) = ([0.36, 0.67, 1.0], [0.16, 0.37, 0.84]);
+        let mut pixels = vec![[0f32; 3]; W * H];
+        for y in 0..H {
+            let row = mix(top, bottom, y as f32 / H as f32);
+            for x in 0..W {
+                pixels[y * W + x] = row;
+            }
+        }
+
+        // Soft waves along the bottom.
+        let white = [1.0, 1.0, 1.0];
+        for (k, (amp, lift, alpha, phase)) in [(8.0f32, 30.0f32, 0.09f32, 0.0f32), (6.0, 20.0, 0.09, 2.0), (5.0, 12.0, 0.12, 4.0)]
+            .into_iter()
+            .enumerate()
+        {
+            for x in 0..W {
+                let t = x as f32 / W as f32;
+                let wave = H as f32 - lift + amp * (t * 6.0 + phase + k as f32).sin();
+                for y in (wave.max(0.0) as usize)..H {
+                    blend(&mut pixels[y * W + x], white, alpha);
+                }
+            }
+        }
+
+        // The droplet, centred, filled to today's progress.
+        let size = 152.0f32; // 76 points at 2x
+        let (left, base) = (W as f32 / 2.0 - size / 2.0, 28.0 + size);
+        let outline: Vec<(f32, f32)> = icon::polygon()
+            .iter()
+            .map(|&(ux, uy)| (left + ux as f32 * size, base - uy as f32 * size))
+            .collect();
+        let center = (left + size / 2.0, base - size * 0.45);
+        let inner: Vec<(f32, f32)> = outline
+            .iter()
+            .map(|&(x, y)| (center.0 + (x - center.0) * 0.955, center.1 + (y - center.1) * 0.955))
+            .collect();
+        let progress = (glasses as f32 / goal.max(1) as f32).clamp(0.0, 1.0);
+        let level = base - size * (0.02 + 0.8 * progress);
+        let (x0, x1) = (left as usize, (left + size) as usize + 1);
+        let (y0, y1) = ((base - size) as usize, base as usize + 1);
+        for y in y0..y1.min(H) {
+            for x in x0..x1.min(W) {
+                let mut hits = [0u8; 2];
+                for sy in 0..2 {
+                    for sx in 0..2 {
+                        let (px, py) = (x as f32 + 0.25 + 0.5 * sx as f32, y as f32 + 0.25 + 0.5 * sy as f32);
+                        if inside(&outline, px, py) {
+                            hits[0] += 1;
+                            if inside(&inner, px, py) {
+                                hits[1] += 1;
+                            }
+                        }
+                    }
+                }
+                if hits[0] == 0 {
+                    continue;
+                }
+                let coverage = hits[0] as f32 / 4.0;
+                let core = hits[1] as f32 / 4.0;
+                let water = (y as f32) >= level;
+                let px = &mut pixels[y * W + x];
+                blend(px, white, 0.27 * core * coverage.min(1.0));
+                if water {
+                    blend(px, white, 0.62 * core);
+                }
+                // The outline: covered but not in the shrunk copy.
+                blend(px, white, 0.85 * (coverage - core).max(0.0));
+            }
+        }
+
+        // 24-bit BMP, rows bottom-up, each padded to four bytes.
+        let row_bytes = (W * 3).div_ceil(4) * 4;
+        let data_len = row_bytes * H;
+        let mut bmp = Vec::with_capacity(54 + data_len);
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&((54 + data_len) as u32).to_le_bytes());
+        bmp.extend_from_slice(&[0; 4]);
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&(W as i32).to_le_bytes());
+        bmp.extend_from_slice(&(H as i32).to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&[0; 4]);
+        bmp.extend_from_slice(&(data_len as u32).to_le_bytes());
+        bmp.extend_from_slice(&[0; 16]);
+        for y in (0..H).rev() {
+            for x in 0..W {
+                let [r, g, b] = pixels[y * W + x];
+                bmp.extend_from_slice(&[(b * 255.0) as u8, (g * 255.0) as u8, (r * 255.0) as u8]);
+            }
+            bmp.extend(std::iter::repeat_n(0, row_bytes - W * 3));
+        }
+        bmp
+    }
 }
