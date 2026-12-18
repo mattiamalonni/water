@@ -428,7 +428,10 @@ fn row(label: &str, control: impl Into<View>) -> View {
         .columns([GridLength::STAR, GridLength::Auto])
         .margin(Thickness::new(0.0, 8.0, 0.0, 8.0))
         .children((
-            text(label).vertical_alignment(VerticalAlignment::Center),
+            text(label)
+                .text_wrapping(TextWrapping::Wrap)
+                .margin(Thickness::new(0.0, 0.0, 12.0, 0.0))
+                .vertical_alignment(VerticalAlignment::Center),
             StackPanel::new()
                 .grid_column(1)
                 .vertical_alignment(VerticalAlignment::Center)
@@ -438,7 +441,12 @@ fn row(label: &str, control: impl Into<View>) -> View {
 }
 
 fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
-    ToggleSwitch::new().is_on(on).on_toggled(callback)
+    // No "On"/"Off" word next to it: the row's label says what it is.
+    ToggleSwitch::new()
+        .is_on(on)
+        .on_content("")
+        .off_content("")
+        .on_toggled(callback)
 }
 
 // ---------- header ----------

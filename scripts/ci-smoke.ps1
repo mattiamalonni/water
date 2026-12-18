@@ -45,11 +45,29 @@ Start-Sleep 2
 $window = Find-Window $app.Id
 if ($null -eq $window) { Write-Host "no window found for the process" }
 
+# The runner's screen is small: put the window in the top-left corner.
+try { $window.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern).Move(0, 0) } catch { Write-Host "could not move the window: $_" }
+Start-Sleep 1
+
+function Scroll-To($window, $percent) {
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty, $true)
+    $scroller = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    if ($null -eq $scroller) { return }
+    try {
+        $scroller.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).SetScrollPercent(-1, $percent)
+    } catch { Write-Host "could not scroll: $_" }
+}
+
 Save-Screen "dist\win-start.png"
-foreach ($tab in @("Reminders", "History", "About", "Settings")) {
+foreach ($tab in @("Settings", "Reminders", "History", "About")) {
     if ($window -and (Select-Tab $window $tab)) {
         Start-Sleep 3
+        Scroll-To $window 0
+        Start-Sleep 1
         Save-Screen "dist\win-$($tab.ToLower()).png"
+        Scroll-To $window 100
+        Start-Sleep 1
+        Save-Screen "dist\win-$($tab.ToLower())-bottom.png"
     }
 }
 Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
