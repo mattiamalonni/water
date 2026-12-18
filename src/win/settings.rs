@@ -56,7 +56,7 @@ struct Edit {
 }
 
 #[derive(Clone)]
-enum Message {
+pub enum Message {
     Tab(Option<String>),
     Tick,
     Interval(f64),
