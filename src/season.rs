@@ -101,6 +101,10 @@ pub fn poke_clicked() -> bool {
 /// While the jelly wobble is on: how much to squash the droplet, as
 /// (horizontal, vertical) scales that never exceed 1, so it stays in its box.
 pub fn jelly_scale() -> Option<(f64, f64)> {
+    // For screenshots: freeze the wobble at its squashiest.
+    if std::env::var_os("WATER_FORCE_JELLY").is_some() {
+        return Some((0.86, 1.0));
+    }
     let t = JELLY.with(|j| j.get())?.elapsed().as_secs_f64();
     if t >= JELLY_SECONDS {
         return None;
@@ -138,6 +142,10 @@ pub fn secret_click(option_held: bool) -> bool {
 
 /// Seconds since the secret was found, while its show is on.
 pub fn cool_time() -> Option<f64> {
+    // For screenshots: freeze the show at its most colourful moment.
+    if std::env::var_os("WATER_FORCE_COOL").is_some() {
+        return Some(1.2);
+    }
     COOL.with(|c| {
         let t = c.get()?.elapsed().as_secs_f64();
         (t < COOL_SECONDS).then_some(t)

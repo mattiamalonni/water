@@ -93,6 +93,40 @@ foreach ($tab in @("Settings", "Reminders", "History", "About")) {
     }
 }
 Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+Start-Sleep 2
+
+# The seasonal banners and the secret show (forced through environment variables).
+$cases = @(
+    @{ name = "christmas"; env = @{ WATER_FORCE_SEASON = "christmas" } },
+    @{ name = "newyear"; env = @{ WATER_FORCE_SEASON = "newyear" } },
+    @{ name = "valentine"; env = @{ WATER_FORCE_SEASON = "valentine" } },
+    @{ name = "stpatrick"; env = @{ WATER_FORCE_SEASON = "stpatrick" } },
+    @{ name = "waterday"; env = @{ WATER_FORCE_SEASON = "waterday" } },
+    @{ name = "easter"; env = @{ WATER_FORCE_SEASON = "easter" } },
+    @{ name = "halloween"; env = @{ WATER_FORCE_SEASON = "halloween" } },
+    @{ name = "cool"; env = @{ WATER_FORCE_SEASON = "0"; WATER_FORCE_COOL = "1" } },
+    @{ name = "jelly"; env = @{ WATER_FORCE_SEASON = "0"; WATER_FORCE_JELLY = "1" }; tab = "About" }
+)
+foreach ($case in $cases) {
+    foreach ($key in $case.env.Keys) { Set-Item "env:$key" $case.env[$key] }
+    $run = Start-Process "target\release\water.exe" -PassThru
+    Start-Sleep 14
+    if (-not $run.HasExited) {
+        [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+        $null = (New-Object -ComObject WScript.Shell).AppActivate($run.Id)
+        Start-Sleep 2
+        $w = Find-Window $run.Id
+        if ($w) {
+            try { $w.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern).Move(0, 0) } catch {}
+            if ($case.tab) { $null = Select-Tab $w $case.tab; Start-Sleep 3 }
+        }
+        Start-Sleep 1
+        Save-Screen "dist\win-$($case.name).png"
+        Stop-Process -Id $run.Id -ErrorAction SilentlyContinue
+        Start-Sleep 2
+    } else { Write-Host "case $($case.name): water.exe exited (code $($run.ExitCode))" }
+    foreach ($key in $case.env.Keys) { Remove-Item "env:$key" -ErrorAction SilentlyContinue }
+}
 
 $dir = Join-Path $env:APPDATA "water"
 Get-ChildItem $dir | Format-Table Name, Length
