@@ -135,7 +135,7 @@ impl Component for SettingsWindow {
             Message::PokeDrop => {
                 if crate::season::poke_clicked() {
                     unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK);
+                        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK);
                     }
                 }
             }
