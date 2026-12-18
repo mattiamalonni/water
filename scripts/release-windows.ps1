@@ -12,6 +12,15 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 New-Item -ItemType Directory -Force dist | Out-Null
 
+# What ships: the exe plus the Windows App Runtime that the build staged next to
+# it (windows-reactor-setup), so WinUI needs nothing installed.
+$stage = "dist\stage"
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item target\release\water.exe $stage
+Get-ChildItem target\release -File | Where-Object { $_.Extension -in ".dll", ".pri", ".winmd" } | Copy-Item -Destination $stage
+Get-ChildItem target\release -Directory | Where-Object { $_.Name -ieq "Microsoft.UI.Xaml" } | Copy-Item -Destination $stage -Recurse
+
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (Test-Path $iscc) {
     & $iscc "scripts\installer.iss"
@@ -22,5 +31,6 @@ if (Test-Path $iscc) {
 
 $zip = "dist\Water-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path target\release\water.exe, LICENSE -DestinationPath $zip
+Compress-Archive -Path "$stage\*", LICENSE -DestinationPath $zip
+Remove-Item -Recurse -Force $stage
 Write-Host "Built dist\ for Water $version"

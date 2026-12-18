@@ -6,6 +6,7 @@
 //! square, the drop is ~0.78 wide), no outline-specific decoration, same
 //! proportions. Colour is the only thing that varies by context.
 
+#[cfg(target_os = "macos")]
 use tray_icon::Icon;
 
 pub(crate) type Point = (f64, f64);
@@ -87,21 +88,9 @@ fn raster() -> Vec<u8> {
 
 /// Menu bar icon: the shared droplet as a black-and-alpha template image, so
 /// macOS tints it for light/dark mode.
+#[cfg(target_os = "macos")]
 pub fn droplet() -> Icon {
     Icon::from_rgba(raster(), CANVAS_PX, CANVAS_PX).expect("valid built-in icon")
-}
-
-/// The same droplet in colour, for trays that don't tint template images
-/// (Windows).
-#[cfg(not(target_os = "macos"))]
-pub fn droplet_color() -> Icon {
-    let mut rgba = raster();
-    for px in rgba.chunks_exact_mut(4) {
-        px[0] = 0x2f;
-        px[1] = 0x8c;
-        px[2] = 0xf0;
-    }
-    Icon::from_rgba(rgba, CANVAS_PX, CANVAS_PX).expect("valid built-in icon")
 }
 
 #[cfg(test)]

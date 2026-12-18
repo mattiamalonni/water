@@ -21,7 +21,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=Water-{#AppVersion}-windows-x64
 SetupIconFile=..\assets\icon.ico
-UninstallDisplayIcon={app}\Water.exe
+UninstallDisplayIcon={app}\water.exe
 LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
@@ -29,10 +29,10 @@ WizardStyle=modern
 CloseApplications=yes
 
 [Files]
-Source: "..\target\release\water.exe"; DestDir: "{app}"; DestName: "Water.exe"; Flags: ignoreversion
+Source: "..\dist\stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Water"; Filename: "{app}\Water.exe"
+Name: "{autoprograms}\Water"; Filename: "{app}\water.exe"
 
 [Run]
-Filename: "{app}\Water.exe"; Description: "Start Water"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\water.exe"; Description: "Start Water"; Flags: nowait postinstall skipifsilent
