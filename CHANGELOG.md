@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- History now lives in a small SQLite file (`history.sqlite`) next to `config.json` instead of inside it. Existing history is imported automatically on first launch (the old config is kept as `config.json.before-db-<time>`).
+- Each day remembers the goal in force that day, so changing the goal no longer rewrites past streaks or the weekly summary.
+- Seasonal surprises in the settings banner: Christmas, New Year, Valentine's Day, St Patrick's Day, World Water Day, Easter and Halloween (falling pieces plus something fun on the droplet; click the droplet for more). Off with Reduce Motion.
+- A secret, any day of the year. (Hint: Option and the droplet.) And another one on the About page, for the persistent.
+
 ## 0.2.1
 
 - A styled installer disk image: background with the droplet and an arrow, big icons laid out for drag-and-drop, the app's icon on the volume.

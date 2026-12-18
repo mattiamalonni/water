@@ -2,7 +2,7 @@
 
 Water does not collect, send or share any data. It has no network code, no accounts, no analytics and no crash reporting.
 
-**What it stores.** Your settings and your history (glasses, snoozes, dismissed reminders per day) live in `~/Library/Application Support/water/config.json` on your Mac. Deleting that file, or using *History → Erase all history*, removes them.
+**What it stores.** Your settings live in `~/Library/Application Support/water/config.json` and your history (glasses, snoozes, dismissed reminders per day) in `history.sqlite` next to it, both on your Mac. Deleting those files, or using *History → Erase all history* (history only), removes them.
 
 **Permissions it may ask for.**
 

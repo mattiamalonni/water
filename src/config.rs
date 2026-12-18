@@ -89,10 +89,6 @@ pub struct Config {
     pub last_summary: String,
     /// Time ranges during which reminders are skipped.
     pub quiet_hours: Vec<QuietSlot>,
-    /// Reminders answered with "snooze", per day.
-    pub snoozes: BTreeMap<String, u32>,
-    /// Reminders dismissed or left unanswered, per day.
-    pub dismissals: BTreeMap<String, u32>,
     /// First launch ever (no config file yet): show the welcome. Not saved.
     #[serde(skip)]
     pub first_run: bool,
@@ -100,8 +96,19 @@ pub struct Config {
     /// pending across a restart is simply forgotten).
     #[serde(skip)]
     pub pending_reminder: Option<String>,
-    /// Glasses per day (`YYYY-MM-DD` → count), for the history charts.
-    pub history: BTreeMap<String, u32>,
+}
+
+/// The per-day maps that older versions kept inside `config.json`. They now
+/// live in the history database (`store.rs`); this only reads them once so
+/// they can be imported.
+#[derive(Debug, Default, Deserialize)]
+struct LegacyHistory {
+    #[serde(default)]
+    history: BTreeMap<String, u32>,
+    #[serde(default)]
+    snoozes: BTreeMap<String, u32>,
+    #[serde(default)]
+    dismissals: BTreeMap<String, u32>,
 }
 
 impl Default for Config {
@@ -122,11 +129,8 @@ impl Default for Config {
             weekly_summary: true,
             last_summary: String::new(),
             quiet_hours: Vec::new(),
-            snoozes: BTreeMap::new(),
-            dismissals: BTreeMap::new(),
             pending_reminder: None,
             first_run: false,
-            history: BTreeMap::new(),
         }
     }
 }
@@ -140,9 +144,15 @@ impl Config {
     }
 
     pub fn load() -> Self {
+        let mut legacy = LegacyHistory::default();
         let mut cfg = match fs::read_to_string(Self::path()) {
             Err(_) => Self { first_run: true, ..Self::default() },
-            Ok(text) => serde_json::from_str::<Self>(&text).unwrap_or_else(|err| {
+            Ok(text) => serde_json::from_str::<Self>(&text)
+                .map(|cfg| {
+                    legacy = serde_json::from_str(&text).unwrap_or_default();
+                    cfg
+                })
+                .unwrap_or_else(|err| {
                 // Don't silently start from scratch and overwrite the user's
                 // history: keep the unreadable file next to it.
                 let stamp = std::time::SystemTime::now()
@@ -167,20 +177,32 @@ impl Config {
         if !crate::i18n::CHOICES.contains(&cfg.language.as_str()) {
             cfg.language = "auto".into();
         }
-        // Counts logged before history existed (or on a day the app never
-        // got to save) must not be lost when the day rolls over.
+        // Move history out of an older config file into the database, once.
+        if !legacy.history.is_empty() || !legacy.snoozes.is_empty() || !legacy.dismissals.is_empty() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let _ = fs::copy(Self::path(), Self::path().with_extension(format!("json.before-db-{stamp}")));
+            crate::store::global()
+                .lock()
+                .unwrap()
+                .import(&legacy.history, &legacy.snoozes, &legacy.dismissals);
+            cfg.save(); // rewritten without the history
+        }
+        // Counts logged on a day the app never got to save must not be lost
+        // when the day rolls over.
         cfg.sync_history();
         cfg.roll_day();
         cfg
     }
 
-    /// Mirror today's counter into the per-day history.
+    /// Mirror today's counter into the history database.
     fn sync_history(&mut self) {
-        if self.glasses > 0 {
-            self.history.insert(self.day.clone(), self.glasses);
-        } else {
-            self.history.remove(&self.day);
-        }
+        crate::store::global()
+            .lock()
+            .unwrap()
+            .set_drank(&self.day, self.glasses, self.goal);
     }
 
     /// Start a fresh counter when the calendar day has changed.
@@ -227,20 +249,13 @@ impl Config {
     /// glasses also update the live counter.
     pub fn set_day_counts(&mut self, date: &str, drank: u32, snoozed: u32, dismissed: u32) {
         self.roll_day();
-        fn put(map: &mut BTreeMap<String, u32>, date: &str, value: u32) {
-            if value == 0 {
-                map.remove(date);
-            } else {
-                map.insert(date.to_string(), value);
-            }
-        }
         if date == self.day {
             self.glasses = drank;
-        } else {
-            put(&mut self.history, date, drank);
         }
-        put(&mut self.snoozes, date, snoozed);
-        put(&mut self.dismissals, date, dismissed);
+        crate::store::global()
+            .lock()
+            .unwrap()
+            .set_counts(date, drank, snoozed, dismissed, self.goal);
         self.save();
     }
 
@@ -249,9 +264,7 @@ impl Config {
     pub fn erase_history(&mut self) {
         self.glasses = 0;
         self.day = today();
-        self.history.clear();
-        self.snoozes.clear();
-        self.dismissals.clear();
+        crate::store::global().lock().unwrap().erase_all();
         self.pending_reminder = None;
     }
 
@@ -277,14 +290,14 @@ impl Config {
     /// The pending reminder was dismissed (explicitly, or by being ignored).
     pub fn dismiss_pending(&mut self) {
         if let Some(day) = self.pending_reminder.take() {
-            *self.dismissals.entry(day).or_insert(0) += 1;
+            crate::store::global().lock().unwrap().add_dismissal(&day, self.goal);
             self.save();
         }
     }
 
     pub fn record_snooze(&mut self) {
         self.resolve_pending();
-        *self.snoozes.entry(today()).or_insert(0) += 1;
+        crate::store::global().lock().unwrap().add_snooze(&today(), self.goal);
         self.save();
     }
 
@@ -429,13 +442,16 @@ mod tests {
     fn erasing_history_clears_every_counter() {
         let mut cfg = Config::default();
         cfg.glasses = 5;
-        cfg.history.insert("2026-12-10".into(), 8);
-        cfg.snoozes.insert("2026-12-10".into(), 2);
-        cfg.dismissals.insert("2026-12-11".into(), 3);
         cfg.pending_reminder = Some("2026-12-11".into());
+        {
+            let store = crate::store::global().lock().unwrap();
+            store.set_drank("2026-12-10", 8, 8);
+            store.add_snooze("2026-12-10", 8);
+            store.add_dismissal("2026-12-11", 8);
+        }
         cfg.erase_history();
         assert_eq!(cfg.glasses, 0);
-        assert!(cfg.history.is_empty() && cfg.snoozes.is_empty() && cfg.dismissals.is_empty());
+        assert_eq!(crate::store::global().lock().unwrap().day_count(), 0);
         assert!(cfg.pending_reminder.is_none());
     }
 }
