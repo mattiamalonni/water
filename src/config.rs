@@ -149,9 +149,10 @@ impl Config {
         let mut legacy = LegacyHistory::default();
         let mut cfg = match fs::read_to_string(Self::path()) {
             Err(_) => Self { first_run: true, ..Self::default() },
-            Ok(text) => serde_json::from_str::<Self>(&text)
+            // Editors on Windows like to start a file with a byte-order mark.
+            Ok(text) => serde_json::from_str::<Self>(text.trim_start_matches('\u{feff}'))
                 .map(|cfg| {
-                    legacy = serde_json::from_str(&text).unwrap_or_default();
+                    legacy = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
                     cfg
                 })
                 .unwrap_or_else(|err| {
