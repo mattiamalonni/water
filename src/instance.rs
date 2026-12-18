@@ -3,15 +3,17 @@
 //! first one (which opens its settings) and quits.
 
 use crate::config::Config;
+#[cfg(target_os = "macos")]
 use block2::RcBlock;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSString};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     path::PathBuf,
-    ptr::NonNull,
     time::Duration,
 };
 
+#[cfg(target_os = "macos")]
 const SHOW_SETTINGS: &str = "com.mattiamalonni.water.show-settings";
 
 fn lock_path() -> PathBuf {
@@ -30,10 +32,7 @@ pub fn acquire() -> Option<File> {
     let file = OpenOptions::new().create(true).write(true).truncate(false).open(path).ok()?;
     match file.try_lock() {
         Err(TryLockError::WouldBlock) => {
-            unsafe {
-                NSDistributedNotificationCenter::defaultCenter()
-                    .postNotificationName_object(&NSString::from_str(SHOW_SETTINGS), None);
-            }
+            ask_running_copy_to_show_settings();
             // Give the notification a moment to leave this process.
             std::thread::sleep(Duration::from_millis(200));
             None
@@ -42,8 +41,18 @@ pub fn acquire() -> Option<File> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn ask_running_copy_to_show_settings() {
+    unsafe {
+        NSDistributedNotificationCenter::defaultCenter()
+            .postNotificationName_object(&NSString::from_str(SHOW_SETTINGS), None);
+    }
+}
+
 /// In the running copy: open the settings when another launch asks for it.
+#[cfg(target_os = "macos")]
 pub fn listen() {
+    use std::ptr::NonNull;
     let show = RcBlock::new(|_: NonNull<NSNotification>| crate::menu_action("settings"));
     let observer = unsafe {
         NSDistributedNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
@@ -55,4 +64,30 @@ pub fn listen() {
     };
     // Observing for the whole life of the process.
     std::mem::forget(observer);
+}
+
+/// Windows has no distributed notifications: the running copy listens on a
+/// loopback UDP port and a second launch pings it.
+#[cfg(windows)]
+const PORT: u16 = 47_911;
+
+#[cfg(windows)]
+fn ask_running_copy_to_show_settings() {
+    if let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", 0)) {
+        let _ = socket.send_to(b"show-settings", ("127.0.0.1", PORT));
+    }
+}
+
+/// In the running copy: open the settings when another launch asks for it.
+#[cfg(windows)]
+pub fn listen() {
+    let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", PORT)) else { return };
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 32];
+        while let Ok((n, _)) = socket.recv_from(&mut buf) {
+            if &buf[..n] == b"show-settings" {
+                crate::menu_action("settings");
+            }
+        }
+    });
 }

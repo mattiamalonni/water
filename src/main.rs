@@ -1,16 +1,40 @@
+// No console window next to the tray icon on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod config;
-mod festive;
 mod history;
 mod i18n;
 mod icon;
 mod instance;
-mod notify;
-mod presence;
-mod settings;
 mod store;
 
+// The parts that talk to the operating system: one implementation per platform,
+// same function names, so the rest of the app doesn't care which it is.
+#[cfg(target_os = "macos")]
+mod festive;
+#[cfg(target_os = "macos")]
+mod notify;
+#[cfg(target_os = "macos")]
+mod presence;
+#[cfg(target_os = "macos")]
+mod settings;
+#[cfg(windows)]
+#[path = "win/autostart.rs"]
+mod win_autostart;
+#[cfg(windows)]
+#[path = "win/notify.rs"]
+mod notify;
+#[cfg(windows)]
+#[path = "win/presence.rs"]
+mod presence;
+#[cfg(windows)]
+#[path = "win/settings.rs"]
+mod settings;
+
 use config::{Config, SNOOZE_SECS};
+#[cfg(target_os = "macos")]
 use objc2::MainThreadMarker;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSApp, NSApplicationActivationPolicy};
 use std::{
     sync::{Arc, Mutex, OnceLock},
@@ -87,31 +111,11 @@ pub static APP: OnceLock<Arc<AppState>> = OnceLock::new();
 static PROXY: OnceLock<EventLoopProxy<UserEvent>> = OnceLock::new();
 
 fn main() {
-    // `water --write-icon out.png`: render the app icon and exit (build step).
     let args: Vec<String> = std::env::args().collect();
-    if let [_, flag, path] = args.as_slice() {
-        if flag == "--write-icon" {
-            if let Err(err) = settings::write_icon_png(path) {
-                eprintln!("could not write icon: {err}");
-                std::process::exit(1);
-            }
-            return;
-        }
+    #[cfg(target_os = "macos")]
+    if let Some(code) = build_tool(&args) {
+        std::process::exit(code);
     }
-
-    // `water --write-dmg-background out.png [--unsigned]`: render the installer
-    // background (and out@2x.png) and exit (build step).
-    if let [_, flag, path, rest @ ..] = args.as_slice() {
-        if flag == "--write-dmg-background" {
-            let unsigned = rest.iter().any(|a| a == "--unsigned");
-            if let Err(err) = settings::write_dmg_background(path, unsigned) {
-                eprintln!("could not write background: {err}");
-                std::process::exit(1);
-            }
-            return;
-        }
-    }
-
     // One copy at a time; held until the process ends.
     let Some(_instance_lock) = instance::acquire() else {
         return;
@@ -131,8 +135,7 @@ fn main() {
     }))
     .unwrap();
 
-    // `water --write-screenshots dir`: render the settings tabs for the README
-    // (run it against a demo config, see scripts/screenshots.sh) and exit.
+    #[cfg(target_os = "macos")]
     if let [_, flag, dir] = args.as_slice() {
         if flag == "--write-screenshots" {
             if let Err(err) = settings::write_screenshots(dir) {
@@ -229,30 +232,40 @@ fn main() {
         *control_flow = ControlFlow::Wait;
 
         if let Event::NewEvents(StartCause::Init) = &event {
+            #[cfg(target_os = "macos")]
             let mtm = MainThreadMarker::new().expect("main thread");
-            // LSUIElement-style behaviour: no Dock icon, no app menu.
-            // Menu bar only, unless the user also wants the Dock icon.
-            let in_dock = APP.get().unwrap().config.lock().unwrap().show_in_dock;
-            NSApp(mtm).setActivationPolicy(if in_dock {
-                NSApplicationActivationPolicy::Regular
-            } else {
-                NSApplicationActivationPolicy::Accessory
-            });
-            settings::set_app_icon(mtm);
-            // Older versions started at login through a LaunchAgent.
-            if config::migrate_legacy_autostart() {
-                let wanted = APP.get().unwrap().config.lock().unwrap().autostart;
-                if wanted {
-                    if let Err(err) = config::set_autostart(true) {
-                        eprintln!("could not register the login item: {err}");
+            #[cfg(target_os = "macos")]
+            {
+                // LSUIElement-style behaviour: no Dock icon, no app menu.
+                // Menu bar only, unless the user also wants the Dock icon.
+                let in_dock = APP.get().unwrap().config.lock().unwrap().show_in_dock;
+                NSApp(mtm).setActivationPolicy(if in_dock {
+                    NSApplicationActivationPolicy::Regular
+                } else {
+                    NSApplicationActivationPolicy::Accessory
+                });
+                settings::set_app_icon(mtm);
+                // Older versions started at login through a LaunchAgent.
+                if config::migrate_legacy_autostart() {
+                    let wanted = APP.get().unwrap().config.lock().unwrap().autostart;
+                    if wanted {
+                        if let Err(err) = config::set_autostart(true) {
+                            eprintln!("could not register the login item: {err}");
+                        }
                     }
                 }
             }
-            // First launch: explain before macOS asks for notification access.
+            // First launch: explain before the system asks for notification access.
             if APP.get().unwrap().config.lock().unwrap().first_run {
+                #[cfg(target_os = "macos")]
                 settings::welcome(mtm);
+                #[cfg(windows)]
+                settings::welcome();
             }
+            #[cfg(target_os = "macos")]
             notify::init(mtm);
+            #[cfg(windows)]
+            notify::init();
             instance::listen();
             if std::env::var_os("WATER_SELFTEST").is_some() {
                 spawn_selftest();
@@ -303,9 +316,14 @@ fn main() {
             ])
             .expect("build tray menu");
 
-            let tray = TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                .with_icon_templated(icon::droplet())
+            let builder = TrayIconBuilder::new().with_menu(Box::new(menu));
+            // macOS tints a black-and-alpha template to match the menu bar;
+            // other trays get the coloured drop.
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_icon_templated(icon::droplet());
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.with_icon(icon::droplet_color());
+            let tray = builder
                 .with_tooltip(s.tray_tooltip)
                 .build()
                 .expect("create menu bar icon");
@@ -446,6 +464,37 @@ fn main() {
     });
 }
 
+/// Build-time helpers that render artwork and exit: `--write-icon out.png` (the
+/// app icon) and `--write-dmg-background out.png [--unsigned]` (the installer
+/// art). Returns an exit code when one of them ran.
+#[cfg(target_os = "macos")]
+fn build_tool(args: &[String]) -> Option<i32> {
+    if let [_, flag, path] = args {
+        if flag == "--write-icon" {
+            return Some(match settings::write_icon_png(path) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("could not write icon: {err}");
+                    1
+                }
+            });
+        }
+    }
+    if let [_, flag, path, rest @ ..] = args {
+        if flag == "--write-dmg-background" {
+            let unsigned = rest.iter().any(|a| a == "--unsigned");
+            return Some(match settings::write_dmg_background(path, unsigned) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("could not write background: {err}");
+                    1
+                }
+            });
+        }
+    }
+    None
+}
+
 fn sync_ui(ui: Option<&Ui>) {
     settings::refresh();
     let Some(ui) = ui else { return };
@@ -474,6 +523,9 @@ fn sync_ui(ui: Option<&Ui>) {
         next
     );
     debug_log(&format!("status: {line}"));
+    // Windows trays can't show text next to the icon: the tooltip carries it.
+    #[cfg(windows)]
+    let _ = ui.tray.set_tooltip(Some(&line));
     ui.status.set_text(line);
     ui.resume.set_enabled(timer.paused());
 }
@@ -583,6 +635,10 @@ pub fn language_changed() {
 
 /// Opt out of App Nap while the app runs, so the 1-second timer isn't throttled.
 /// System sleep is still allowed.
+#[cfg(not(target_os = "macos"))]
+fn keep_timer_accurate() {}
+
+#[cfg(target_os = "macos")]
 fn keep_timer_accurate() {
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(

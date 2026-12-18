@@ -12,6 +12,25 @@ permissions:
   contents: write
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unit tests
+        run: cargo test --release
+      - name: Build and package
+        run: ./scripts/release-windows.ps1
+      - name: Attach to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The macOS job may have created the draft already (or will, a moment
+          # later): create it, or add to it if it exists.
+          gh release create "$TAG" dist/* --draft --generate-notes --title "Water ${TAG#v}" \
+            || gh release upload "$TAG" dist/* --clobber
+
   release:
     runs-on: macos-latest
     steps:
@@ -25,8 +44,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --draft --generate-notes --title "Water ${TAG#v}"
-          fi
+          gh release create "$TAG" dist/* --draft --generate-notes --title "Water ${TAG#v}" \
+            || gh release upload "$TAG" dist/* --clobber

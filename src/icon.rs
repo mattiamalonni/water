@@ -8,7 +8,7 @@
 
 use tray_icon::Icon;
 
-type Point = (f64, f64);
+pub(crate) type Point = (f64, f64);
 /// Cubic Bézier segment: first control point, second control point, end point.
 pub type Segment = (Point, Point, Point);
 
@@ -27,7 +27,7 @@ const DROP_PX: f64 = 32.0;
 const SAMPLES: u32 = 4;
 
 /// The outline flattened into a closed polygon, in unit coordinates.
-fn polygon() -> Vec<Point> {
+pub(crate) fn polygon() -> Vec<Point> {
     let mut points = vec![START];
     let mut from = START;
     for &(c1, c2, to) in &SEGMENTS {
@@ -89,6 +89,19 @@ fn raster() -> Vec<u8> {
 /// macOS tints it for light/dark mode.
 pub fn droplet() -> Icon {
     Icon::from_rgba(raster(), CANVAS_PX, CANVAS_PX).expect("valid built-in icon")
+}
+
+/// The same droplet in colour, for trays that don't tint template images
+/// (Windows).
+#[cfg(not(target_os = "macos"))]
+pub fn droplet_color() -> Icon {
+    let mut rgba = raster();
+    for px in rgba.chunks_exact_mut(4) {
+        px[0] = 0x2f;
+        px[1] = 0x8c;
+        px[2] = 0xf0;
+    }
+    Icon::from_rgba(rgba, CANVAS_PX, CANVAS_PX).expect("valid built-in icon")
 }
 
 #[cfg(test)]

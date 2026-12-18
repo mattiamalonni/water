@@ -1,7 +1,6 @@
-//! Static UI strings. Language comes from macOS preferred languages; English
+//! Static UI strings. Language comes from the system's preferred languages; English
 //! is the fallback when nothing matches.
 
-use objc2_foundation::NSLocale;
 use std::sync::RwLock;
 
 pub const CHOICES: [&str; 12] = ["auto", "it", "en", "fr", "de", "es", "pt", "nl", "pl", "ru", "ja", "zh"];
@@ -1471,11 +1470,8 @@ pub fn menu_entries() -> Vec<Entry> {
 
 /// The first of the Mac's preferred languages that Water is translated into.
 pub fn system_language() -> Option<&'static str> {
-    let languages = NSLocale::preferredLanguages();
-    for i in 0..languages.count() {
-        let code = languages
-            .objectAtIndex(i)
-            .to_string()
+    for language in preferred_languages() {
+        let code = language
             .split(['-', '_'])
             .next()
             .unwrap_or_default()
@@ -1485,6 +1481,17 @@ pub fn system_language() -> Option<&'static str> {
         }
     }
     None
+}
+
+#[cfg(target_os = "macos")]
+fn preferred_languages() -> Vec<String> {
+    let languages = objc2_foundation::NSLocale::preferredLanguages();
+    (0..languages.count()).map(|i| languages.objectAtIndex(i).to_string()).collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn preferred_languages() -> Vec<String> {
+    sys_locale::get_locales().collect()
 }
 
 fn detect() -> &'static Strings {

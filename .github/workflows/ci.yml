@@ -18,3 +18,16 @@ jobs:
         with:
           name: Water-unsigned
           path: dist/
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unit tests
+        run: cargo test --release
+      - name: Build, package
+        run: ./scripts/release-windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Water-windows
+          path: dist/
