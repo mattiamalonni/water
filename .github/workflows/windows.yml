@@ -18,6 +18,10 @@ jobs:
         shell: powershell
         continue-on-error: true
         run: ./scripts/ci-smoke.ps1
+      - name: Verify controls, second launch, dark theme and the installer
+        shell: powershell
+        continue-on-error: true
+        run: ./scripts/ci-verify.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with:
