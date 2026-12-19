@@ -3,8 +3,9 @@ use std::{
     collections::BTreeMap,
     fs,
     path::PathBuf,
-    process::Command,
 };
+#[cfg(target_os = "macos")]
+use std::process::Command;
 
 pub const DEFAULT_INTERVAL_SECS: u64 = 30 * 60;
 pub const DEFAULT_GOAL: u32 = 8;
@@ -12,6 +13,7 @@ pub const MIN_GOAL: u32 = 1;
 pub const MAX_GOAL: u32 = 30;
 pub const SNOOZE_SECS: u64 = 5 * 60;
 /// Label of the LaunchAgent that versions before 0.2 installed.
+#[cfg(target_os = "macos")]
 const LEGACY_LAUNCH_LABEL: &str = "com.water.reminder";
 
 /// Every day of the week (bit 0 = Monday … bit 6 = Sunday).
@@ -147,9 +149,10 @@ impl Config {
         let mut legacy = LegacyHistory::default();
         let mut cfg = match fs::read_to_string(Self::path()) {
             Err(_) => Self { first_run: true, ..Self::default() },
-            Ok(text) => serde_json::from_str::<Self>(&text)
+            // Editors on Windows like to start a file with a byte-order mark.
+            Ok(text) => serde_json::from_str::<Self>(text.trim_start_matches('\u{feff}'))
                 .map(|cfg| {
-                    legacy = serde_json::from_str(&text).unwrap_or_default();
+                    legacy = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
                     cfg
                 })
                 .unwrap_or_else(|err| {
@@ -354,6 +357,7 @@ pub fn today() -> String {
     now.date().to_string()
 }
 
+#[cfg(target_os = "macos")]
 fn legacy_agent_path() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -364,6 +368,7 @@ fn legacy_agent_path() -> PathBuf {
 /// Remove the LaunchAgent an older version wrote, so the app does not start
 /// twice. Returns true when there was one (the caller then re-registers the
 /// login item the supported way if the user had it on).
+#[cfg(target_os = "macos")]
 pub fn migrate_legacy_autostart() -> bool {
     let path = legacy_agent_path();
     if !path.exists() {
@@ -375,6 +380,7 @@ pub fn migrate_legacy_autostart() -> bool {
 }
 
 /// Is Water registered as a login item?
+#[cfg(target_os = "macos")]
 pub fn is_autostart_installed() -> bool {
     use objc2_service_management::{SMAppService, SMAppServiceStatus};
     let service = unsafe { SMAppService::mainAppService() };
@@ -384,6 +390,7 @@ pub fn is_autostart_installed() -> bool {
 
 /// Register or remove Water as a login item (System Settings → General →
 /// Login Items lists it, so the user can also switch it off there).
+#[cfg(target_os = "macos")]
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     use objc2_service_management::SMAppService;
     let service = unsafe { SMAppService::mainAppService() };
@@ -394,6 +401,9 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     };
     result.map_err(|err| err.localizedDescription().to_string())
 }
+
+#[cfg(windows)]
+pub use crate::win_autostart::{is_autostart_installed, set_autostart};
 
 #[cfg(test)]
 mod tests {

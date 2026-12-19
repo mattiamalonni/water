@@ -1,7 +1,6 @@
-//! Static UI strings. Language comes from macOS preferred languages; English
+//! Static UI strings. Language comes from the system's preferred languages; English
 //! is the fallback when nothing matches.
 
-use objc2_foundation::NSLocale;
 use std::sync::RwLock;
 
 pub const CHOICES: [&str; 12] = ["auto", "it", "en", "fr", "de", "es", "pt", "nl", "pl", "ru", "ja", "zh"];
@@ -59,9 +58,13 @@ pub struct Strings {
     pub tab_history: &'static str,
     pub tab_about: &'static str,
     pub about_tagline: &'static str,
+    #[allow(dead_code)]
+    pub about_tagline_win: &'static str,
     pub about_version: &'static str,
     pub about_data: &'static str,
     pub about_reveal: &'static str,
+    #[allow(dead_code)]
+    pub about_reveal_win: &'static str,
     pub tab_reminders: &'static str,
     pub quiet_title: &'static str,
     pub quiet_empty: &'static str,
@@ -112,6 +115,9 @@ pub struct Strings {
     pub notif_open: &'static str,
     pub welcome_title: &'static str,
     pub welcome_body: &'static str,
+    /// The same welcome, worded for the Windows tray.
+    #[allow(dead_code)]
+    pub welcome_body_win: &'static str,
     pub welcome_ok: &'static str,
     pub quiet_start: &'static str,
     pub quiet_end: &'static str,
@@ -174,9 +180,11 @@ static IT: Strings = Strings {
     tab_history: "Storico",
     tab_about: "Info",
     about_tagline: "Un promemoria leggero per bere acqua, dalla barra dei menu.",
+    about_tagline_win: "Un promemoria leggero per bere acqua, dall'area di notifica.",
     about_version: "Versione",
     about_data: "Dati",
     about_reveal: "Mostra nel Finder",
+    about_reveal_win: "Mostra in Esplora file",
     tab_reminders: "Promemoria",
     quiet_title: "Silenzio programmato",
     quiet_empty: "Nessuna fascia: promemoria sempre attivi",
@@ -225,6 +233,7 @@ static IT: Strings = Strings {
     notif_open: "Apri Impostazioni",
     welcome_title: "Benvenuto in Water",
     welcome_body: "Water vive nella barra dei menu e ti ricorda di bere. Ora macOS ti chiederà di consentire le notifiche: scegli Consenti, altrimenti i promemoria non arrivano. Puoi cambiare tutto dall'icona della goccia → Impostazioni.",
+    welcome_body_win: "Water vive nell'area di notifica (accanto all'orologio, magari sotto la freccia ^) e ti ricorda di bere. I promemoria arrivano come notifiche di Windows. Puoi cambiare tutto con un clic sull'icona della goccia → Impostazioni.",
     welcome_ok: "Inizia",
     quiet_start: "Inizio",
     quiet_end: "Fine",
@@ -287,9 +296,11 @@ static EN: Strings = Strings {
     tab_history: "History",
     tab_about: "About",
     about_tagline: "A lightweight water reminder for your menu bar.",
+    about_tagline_win: "A lightweight water reminder for your system tray.",
     about_version: "Version",
     about_data: "Data",
     about_reveal: "Show in Finder",
+    about_reveal_win: "Show in File Explorer",
     tab_reminders: "Reminders",
     quiet_title: "Quiet hours",
     quiet_empty: "None: reminders are always on",
@@ -338,6 +349,7 @@ static EN: Strings = Strings {
     notif_open: "Open Settings",
     welcome_title: "Welcome to Water",
     welcome_body: "Water lives in your menu bar and reminds you to drink. macOS will now ask to allow notifications: choose Allow, or reminders won't reach you. You can change everything from the droplet icon → Settings.",
+    welcome_body_win: "Water lives in the system tray (next to the clock, maybe under the ^ arrow) and reminds you to drink. Reminders arrive as Windows notifications. You can change everything by clicking the droplet icon → Settings.",
     welcome_ok: "Get started",
     quiet_start: "Start",
     quiet_end: "End",
@@ -400,9 +412,11 @@ static FR: Strings = Strings {
     tab_history: "Historique",
     tab_about: "À propos",
     about_tagline: "Un rappel léger pour boire de l'eau, dans la barre des menus.",
+    about_tagline_win: "Un rappel léger pour boire de l'eau, dans la zone de notification.",
     about_version: "Version",
     about_data: "Données",
     about_reveal: "Afficher dans le Finder",
+    about_reveal_win: "Afficher dans l'Explorateur",
     tab_reminders: "Rappels",
     quiet_title: "Plages silencieuses",
     quiet_empty: "Aucune : rappels toujours actifs",
@@ -451,6 +465,7 @@ static FR: Strings = Strings {
     notif_open: "Ouvrir Réglages",
     welcome_title: "Bienvenue dans Water",
     welcome_body: "Water vit dans la barre des menus et vous rappelle de boire. macOS va maintenant demander d'autoriser les notifications : choisissez Autoriser, sinon les rappels n'arriveront pas. Tout se règle depuis l'icône goutte → Réglages.",
+    welcome_body_win: "Water vit dans la zone de notification (près de l'horloge, parfois sous la flèche ^) et vous rappelle de boire. Les rappels arrivent sous forme de notifications Windows. Tout se règle en cliquant sur l'icône goutte → Réglages.",
     welcome_ok: "Commencer",
     quiet_start: "Début",
     quiet_end: "Fin",
@@ -513,9 +528,11 @@ static DE: Strings = Strings {
     tab_history: "Verlauf",
     tab_about: "Über",
     about_tagline: "Ein schlanker Wasser-Erinnerer für die Menüleiste.",
+    about_tagline_win: "Ein schlanker Wasser-Erinnerer für den Infobereich.",
     about_version: "Version",
     about_data: "Daten",
     about_reveal: "Im Finder zeigen",
+    about_reveal_win: "Im Explorer zeigen",
     tab_reminders: "Erinnerungen",
     quiet_title: "Ruhezeiten",
     quiet_empty: "Keine: Erinnerungen immer aktiv",
@@ -564,6 +581,7 @@ static DE: Strings = Strings {
     notif_open: "Einstellungen öffnen",
     welcome_title: "Willkommen bei Water",
     welcome_body: "Water lebt in deiner Menüleiste und erinnert dich ans Trinken. macOS fragt gleich, ob Mitteilungen erlaubt sind: Wähle Erlauben, sonst kommen keine Erinnerungen an. Alles lässt sich über das Tropfen-Symbol → Einstellungen ändern.",
+    welcome_body_win: "Water lebt im Infobereich (neben der Uhr, evtl. unter dem Pfeil ^) und erinnert dich ans Trinken. Die Erinnerungen kommen als Windows-Benachrichtigungen. Alles lässt sich über einen Klick auf das Tropfen-Symbol → Einstellungen ändern.",
     welcome_ok: "Los geht's",
     quiet_start: "Beginn",
     quiet_end: "Ende",
@@ -626,9 +644,11 @@ static ES: Strings = Strings {
     tab_history: "Historial",
     tab_about: "Info",
     about_tagline: "Un recordatorio ligero para beber agua, en la barra de menús.",
+    about_tagline_win: "Un recordatorio ligero para beber agua, en el área de notificaciones.",
     about_version: "Versión",
     about_data: "Datos",
     about_reveal: "Mostrar en el Finder",
+    about_reveal_win: "Mostrar en el Explorador",
     tab_reminders: "Recordatorios",
     quiet_title: "Horas de silencio",
     quiet_empty: "Ninguna: recordatorios siempre activos",
@@ -677,6 +697,7 @@ static ES: Strings = Strings {
     notif_open: "Abrir Ajustes",
     welcome_title: "Te damos la bienvenida a Water",
     welcome_body: "Water vive en la barra de menús y te recuerda beber. macOS te pedirá ahora permiso para las notificaciones: elige Permitir o los recordatorios no llegarán. Puedes cambiarlo todo desde el icono de la gota → Ajustes.",
+    welcome_body_win: "Water vive en el área de notificaciones (junto al reloj, quizá bajo la flecha ^) y te recuerda beber. Los recordatorios llegan como notificaciones de Windows. Puedes cambiarlo todo haciendo clic en el icono de la gota → Ajustes.",
     welcome_ok: "Empezar",
     quiet_start: "Inicio",
     quiet_end: "Fin",
@@ -739,9 +760,11 @@ static PT: Strings = Strings {
     tab_history: "Histórico",
     tab_about: "Sobre",
     about_tagline: "Um lembrete leve para beber água, na barra de menus.",
+    about_tagline_win: "Um lembrete leve para beber água, na área de notificação.",
     about_version: "Versão",
     about_data: "Dados",
     about_reveal: "Mostrar no Finder",
+    about_reveal_win: "Mostrar no Explorador",
     tab_reminders: "Lembretes",
     quiet_title: "Horários de silêncio",
     quiet_empty: "Nenhum: lembretes sempre ativos",
@@ -790,6 +813,7 @@ static PT: Strings = Strings {
     notif_open: "Abrir Ajustes",
     welcome_title: "Boas-vindas ao Water",
     welcome_body: "O Water vive na barra de menus e lembra você de beber. O macOS vai pedir agora permissão para notificações: escolha Permitir, senão os lembretes não chegam. Você pode mudar tudo pelo ícone da gota → Ajustes.",
+    welcome_body_win: "O Water vive na área de notificação (ao lado do relógio, talvez sob a seta ^) e lembra você de beber. Os lembretes chegam como notificações do Windows. Você pode mudar tudo clicando no ícone da gota → Ajustes.",
     welcome_ok: "Começar",
     quiet_start: "Início",
     quiet_end: "Fim",
@@ -852,9 +876,11 @@ static NL: Strings = Strings {
     tab_history: "Geschiedenis",
     tab_about: "Info",
     about_tagline: "Een lichte waterherinnering voor je menubalk.",
+    about_tagline_win: "Een lichte waterherinnering voor je systeemvak.",
     about_version: "Versie",
     about_data: "Gegevens",
     about_reveal: "Toon in Finder",
+    about_reveal_win: "Toon in Verkenner",
     tab_reminders: "Herinneringen",
     quiet_title: "Stille uren",
     quiet_empty: "Geen: herinneringen altijd aan",
@@ -903,6 +929,7 @@ static NL: Strings = Strings {
     notif_open: "Open Instellingen",
     welcome_title: "Welkom bij Water",
     welcome_body: "Water zit in je menubalk en herinnert je eraan te drinken. macOS vraagt nu om meldingen toe te staan: kies Sta toe, anders komen de herinneringen niet aan. Je kunt alles aanpassen via het druppelicoon → Instellingen.",
+    welcome_body_win: "Water zit in het systeemvak (naast de klok, misschien onder de pijl ^) en herinnert je eraan te drinken. De herinneringen komen als Windows-meldingen. Je kunt alles aanpassen door op het druppelicoon te klikken → Instellingen.",
     welcome_ok: "Aan de slag",
     quiet_start: "Begin",
     quiet_end: "Einde",
@@ -965,9 +992,11 @@ static PL: Strings = Strings {
     tab_history: "Historia",
     tab_about: "Info",
     about_tagline: "Lekkie przypomnienie o piciu wody na pasku menu.",
+    about_tagline_win: "Lekkie przypomnienie o piciu wody w obszarze powiadomień.",
     about_version: "Wersja",
     about_data: "Dane",
     about_reveal: "Pokaż w Finderze",
+    about_reveal_win: "Pokaż w Eksploratorze",
     tab_reminders: "Przypomnienia",
     quiet_title: "Godziny ciszy",
     quiet_empty: "Brak: przypomnienia zawsze włączone",
@@ -1016,6 +1045,7 @@ static PL: Strings = Strings {
     notif_open: "Otwórz Ustawienia",
     welcome_title: "Witaj w Water",
     welcome_body: "Water mieszka na pasku menu i przypomina o piciu. macOS poprosi teraz o zgodę na powiadomienia: wybierz Zezwól, inaczej przypomnienia nie dotrą. Wszystko zmienisz z ikony kropli → Ustawienia.",
+    welcome_body_win: "Water działa w obszarze powiadomień (obok zegara, może pod strzałką ^) i przypomina o piciu. Przypomnienia przychodzą jako powiadomienia Windows. Wszystko zmienisz, klikając ikonę kropli → Ustawienia.",
     welcome_ok: "Zaczynamy",
     quiet_start: "Początek",
     quiet_end: "Koniec",
@@ -1078,9 +1108,11 @@ static RU: Strings = Strings {
     tab_history: "История",
     tab_about: "О программе",
     about_tagline: "Лёгкое напоминание пить воду в строке меню.",
+    about_tagline_win: "Лёгкое напоминание пить воду в области уведомлений.",
     about_version: "Версия",
     about_data: "Данные",
     about_reveal: "Показать в Finder",
+    about_reveal_win: "Показать в Проводнике",
     tab_reminders: "Напоминания",
     quiet_title: "Тихие часы",
     quiet_empty: "Нет: напоминания всегда включены",
@@ -1129,6 +1161,7 @@ static RU: Strings = Strings {
     notif_open: "Открыть настройки",
     welcome_title: "Добро пожаловать в Water",
     welcome_body: "Water живёт в строке меню и напоминает пить воду. Сейчас macOS попросит разрешить уведомления: выберите «Разрешить», иначе напоминания не придут. Всё настраивается через значок капли → Настройки.",
+    welcome_body_win: "Water живёт в области уведомлений (рядом с часами, возможно под стрелкой ^) и напоминает пить воду. Напоминания приходят как уведомления Windows. Всё настраивается по щелчку на значке капли → Настройки.",
     welcome_ok: "Начать",
     quiet_start: "Начало",
     quiet_end: "Конец",
@@ -1191,9 +1224,11 @@ static JA: Strings = Strings {
     tab_history: "履歴",
     tab_about: "情報",
     about_tagline: "メニューバーで使える軽量な水分補給リマインダー。",
+    about_tagline_win: "通知領域で使える軽量な水分補給リマインダー。",
     about_version: "バージョン",
     about_data: "データ",
     about_reveal: "Finderで表示",
+    about_reveal_win: "エクスプローラーで表示",
     tab_reminders: "リマインダー",
     quiet_title: "通知しない時間帯",
     quiet_empty: "なし：常に通知します",
@@ -1242,6 +1277,7 @@ static JA: Strings = Strings {
     notif_open: "設定を開く",
     welcome_title: "Waterへようこそ",
     welcome_body: "Waterはメニューバーに常駐し、水を飲むタイミングをお知らせします。これからmacOSが通知の許可を求めます。「許可」を選ばないと通知が届きません。設定は、しずくのアイコン → 設定からいつでも変更できます。",
+    welcome_body_win: "Waterは通知領域（時計の横、^の矢印の下にある場合も）に常駐し、水を飲むタイミングをお知らせします。通知はWindowsの通知として届きます。設定は、しずくのアイコンをクリック → 設定からいつでも変更できます。",
     welcome_ok: "はじめる",
     quiet_start: "開始",
     quiet_end: "終了",
@@ -1304,9 +1340,11 @@ static ZH: Strings = Strings {
     tab_history: "历史",
     tab_about: "关于",
     about_tagline: "菜单栏里的轻量喝水提醒。",
+    about_tagline_win: "通知区域里的轻量喝水提醒。",
     about_version: "版本",
     about_data: "数据",
     about_reveal: "在访达中显示",
+    about_reveal_win: "在资源管理器中显示",
     tab_reminders: "提醒",
     quiet_title: "免打扰时段",
     quiet_empty: "无：始终提醒",
@@ -1355,6 +1393,7 @@ static ZH: Strings = Strings {
     notif_open: "打开设置",
     welcome_title: "欢迎使用 Water",
     welcome_body: "Water 常驻在菜单栏，提醒你喝水。macOS 接下来会请求通知权限：请选择“允许”，否则提醒无法送达。你可以随时通过水滴图标 → 设置进行调整。",
+    welcome_body_win: "Water 常驻在通知区域（时钟旁边，可能在 ^ 箭头下），提醒你喝水。提醒会以 Windows 通知的形式送达。你可以随时点击水滴图标 → 设置进行调整。",
     welcome_ok: "开始",
     quiet_start: "开始",
     quiet_end: "结束",
@@ -1471,11 +1510,8 @@ pub fn menu_entries() -> Vec<Entry> {
 
 /// The first of the Mac's preferred languages that Water is translated into.
 pub fn system_language() -> Option<&'static str> {
-    let languages = NSLocale::preferredLanguages();
-    for i in 0..languages.count() {
-        let code = languages
-            .objectAtIndex(i)
-            .to_string()
+    for language in preferred_languages() {
+        let code = language
             .split(['-', '_'])
             .next()
             .unwrap_or_default()
@@ -1485,6 +1521,17 @@ pub fn system_language() -> Option<&'static str> {
         }
     }
     None
+}
+
+#[cfg(target_os = "macos")]
+fn preferred_languages() -> Vec<String> {
+    let languages = objc2_foundation::NSLocale::preferredLanguages();
+    (0..languages.count()).map(|i| languages.objectAtIndex(i).to_string()).collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn preferred_languages() -> Vec<String> {
+    sys_locale::get_locales().collect()
 }
 
 fn detect() -> &'static Strings {
