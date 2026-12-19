@@ -19,7 +19,10 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target\release\water.exe $stage
 Get-ChildItem target\release -File | Where-Object { $_.Extension -in ".dll", ".pri", ".winmd" } | Copy-Item -Destination $stage
-Get-ChildItem target\release -Directory | Where-Object { $_.Name -ieq "Microsoft.UI.Xaml" } | Copy-Item -Destination $stage -Recurse
+# ... and its folders (Microsoft.UI.Xaml, and one per language for the runtime's
+# resources), but none of cargo's own.
+$cargoFolders = "build", "deps", "examples", "incremental", ".fingerprint"
+Get-ChildItem target\release -Directory | Where-Object { $cargoFolders -notcontains $_.Name } | Copy-Item -Destination $stage -Recurse
 
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (Test-Path $iscc) {
