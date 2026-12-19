@@ -6,9 +6,10 @@
 //! square, the drop is ~0.78 wide), no outline-specific decoration, same
 //! proportions. Colour is the only thing that varies by context.
 
+#[cfg(target_os = "macos")]
 use tray_icon::Icon;
 
-type Point = (f64, f64);
+pub(crate) type Point = (f64, f64);
 /// Cubic Bézier segment: first control point, second control point, end point.
 pub type Segment = (Point, Point, Point);
 
@@ -27,7 +28,7 @@ const DROP_PX: f64 = 32.0;
 const SAMPLES: u32 = 4;
 
 /// The outline flattened into a closed polygon, in unit coordinates.
-fn polygon() -> Vec<Point> {
+pub(crate) fn polygon() -> Vec<Point> {
     let mut points = vec![START];
     let mut from = START;
     for &(c1, c2, to) in &SEGMENTS {
@@ -87,6 +88,7 @@ fn raster() -> Vec<u8> {
 
 /// Menu bar icon: the shared droplet as a black-and-alpha template image, so
 /// macOS tints it for light/dark mode.
+#[cfg(target_os = "macos")]
 pub fn droplet() -> Icon {
     Icon::from_rgba(raster(), CANVAS_PX, CANVAS_PX).expect("valid built-in icon")
 }

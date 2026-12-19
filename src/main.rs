@@ -1,32 +1,68 @@
+// No console window next to the tray icon on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+// Platform-specific modules leave some helpers unused on the other system.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 mod config;
-mod festive;
 mod history;
+mod season;
 mod i18n;
 mod icon;
 mod instance;
-mod notify;
-mod presence;
-mod settings;
 mod store;
 
+// The parts that talk to the operating system: one implementation per platform,
+// same function names, so the rest of the app doesn't care which it is.
+#[cfg(target_os = "macos")]
+mod festive;
+#[cfg(target_os = "macos")]
+mod notify;
+#[cfg(target_os = "macos")]
+mod presence;
+#[cfg(target_os = "macos")]
+mod settings;
+#[cfg(windows)]
+#[path = "win/autostart.rs"]
+mod win_autostart;
+#[cfg(windows)]
+#[path = "win/notify.rs"]
+mod notify;
+#[cfg(windows)]
+#[path = "win/presence.rs"]
+mod presence;
+#[cfg(windows)]
+#[path = "win/settings.rs"]
+mod settings;
+#[cfg(windows)]
+#[path = "win/app.rs"]
+mod win_app;
+#[cfg(windows)]
+#[path = "win/art.rs"]
+mod art;
+
 use config::{Config, SNOOZE_SECS};
+#[cfg(target_os = "macos")]
 use objc2::MainThreadMarker;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSApp, NSApplicationActivationPolicy};
 use std::{
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
+#[cfg(target_os = "macos")]
 use tao::{
     event::{Event, StartCause},
-    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    event_loop::{ControlFlow, EventLoopBuilder},
 };
+#[cfg(target_os = "macos")]
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
     TrayIcon, TrayIconBuilder,
 };
 
 #[derive(Debug, Clone)]
-enum UserEvent {
+pub enum UserEvent {
     Menu(String),
     Tick,
     /// Once a minute: housekeeping that doesn't need second precision.
@@ -63,6 +99,7 @@ impl TimerState {
 }
 
 /// Everything in the tray menu that changes at run time.
+#[cfg(target_os = "macos")]
 struct Ui {
     tray: TrayIcon,
     status: MenuItem,
@@ -84,34 +121,23 @@ pub struct AppState {
 }
 
 pub static APP: OnceLock<Arc<AppState>> = OnceLock::new();
-static PROXY: OnceLock<EventLoopProxy<UserEvent>> = OnceLock::new();
+/// Where events for the main loop go: set once the platform's loop exists (tao
+/// on the Mac, WinUI on Windows). Callable from any thread.
+static SINK: OnceLock<Box<dyn Fn(UserEvent) + Send + Sync>> = OnceLock::new();
+
+pub fn emit(event: UserEvent) {
+    if let Some(sink) = SINK.get() {
+        sink(event);
+    }
+}
 
 fn main() {
-    // `water --write-icon out.png`: render the app icon and exit (build step).
+    #[cfg(target_os = "macos")]
     let args: Vec<String> = std::env::args().collect();
-    if let [_, flag, path] = args.as_slice() {
-        if flag == "--write-icon" {
-            if let Err(err) = settings::write_icon_png(path) {
-                eprintln!("could not write icon: {err}");
-                std::process::exit(1);
-            }
-            return;
-        }
+    #[cfg(target_os = "macos")]
+    if let Some(code) = build_tool(&args) {
+        std::process::exit(code);
     }
-
-    // `water --write-dmg-background out.png [--unsigned]`: render the installer
-    // background (and out@2x.png) and exit (build step).
-    if let [_, flag, path, rest @ ..] = args.as_slice() {
-        if flag == "--write-dmg-background" {
-            let unsigned = rest.iter().any(|a| a == "--unsigned");
-            if let Err(err) = settings::write_dmg_background(path, unsigned) {
-                eprintln!("could not write background: {err}");
-                std::process::exit(1);
-            }
-            return;
-        }
-    }
-
     // One copy at a time; held until the process ends.
     let Some(_instance_lock) = instance::acquire() else {
         return;
@@ -131,8 +157,7 @@ fn main() {
     }))
     .unwrap();
 
-    // `water --write-screenshots dir`: render the settings tabs for the README
-    // (run it against a demo config, see scripts/screenshots.sh) and exit.
+    #[cfg(target_os = "macos")]
     if let [_, flag, dir] = args.as_slice() {
         if flag == "--write-screenshots" {
             if let Err(err) = settings::write_screenshots(dir) {
@@ -143,20 +168,20 @@ fn main() {
         }
     }
 
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-    PROXY.set(proxy.clone()).unwrap();
+    #[cfg(target_os = "macos")]
+    run_mac_loop();
+    #[cfg(windows)]
+    win_app::run();
+}
 
-    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
-        let _ = proxy.send_event(UserEvent::Menu(event.id.0.clone()));
-    })));
-
+/// The countdown: one thread that wakes every second and tells the main loop
+/// what is due.
+fn spawn_timer() {
     // macOS may stretch sleeps of idle background apps (App Nap), so the
     // countdown must not assume "one loop = one second": it advances by the
     // wall-clock time that really passed. That also means a reminder that came
     // due while the Mac was asleep fires right after wake-up.
     keep_timer_accurate();
-    let timer_proxy = PROXY.get().unwrap().clone();
     std::thread::Builder::new()
         .name("water-timer".into())
         .spawn(move || {
@@ -192,7 +217,7 @@ fn main() {
                 since_minute += whole;
                 if since_minute >= 60 {
                     since_minute = 0;
-                    let _ = timer_proxy.send_event(UserEvent::Minute);
+                    emit(UserEvent::Minute);
                 }
 
                 let state = APP.get().unwrap();
@@ -204,24 +229,41 @@ fn main() {
                         // The pause ran out: start a fresh countdown.
                         timer.pause = Pause::Off;
                         timer.remaining = timer.interval;
-                        let _ = timer_proxy.send_event(UserEvent::Refresh);
+                        emit(UserEvent::Refresh);
                         continue;
                     }
                     Pause::Off => {}
                 }
                 if whole >= timer.remaining {
                     timer.remaining = timer.interval;
-                    let _ = timer_proxy.send_event(UserEvent::Tick);
+                    emit(UserEvent::Tick);
                 } else {
                     timer.remaining -= whole;
                     // Keep the "next reminder in N min" line current.
                     if timer.remaining % 60 == 0 {
-                        let _ = timer_proxy.send_event(UserEvent::Refresh);
+                        emit(UserEvent::Refresh);
                     }
                 }
             }
         })
         .unwrap();
+
+}
+
+#[cfg(target_os = "macos")]
+fn run_mac_loop() {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let sink_proxy = proxy.clone();
+    let _ = SINK.set(Box::new(move |event| {
+        let _ = sink_proxy.send_event(event);
+    }));
+
+    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
+        emit(UserEvent::Menu(event.id.0.clone()));
+    })));
+
+    spawn_timer();
 
     let mut ui: Option<Ui> = None;
 
@@ -229,30 +271,40 @@ fn main() {
         *control_flow = ControlFlow::Wait;
 
         if let Event::NewEvents(StartCause::Init) = &event {
+            #[cfg(target_os = "macos")]
             let mtm = MainThreadMarker::new().expect("main thread");
-            // LSUIElement-style behaviour: no Dock icon, no app menu.
-            // Menu bar only, unless the user also wants the Dock icon.
-            let in_dock = APP.get().unwrap().config.lock().unwrap().show_in_dock;
-            NSApp(mtm).setActivationPolicy(if in_dock {
-                NSApplicationActivationPolicy::Regular
-            } else {
-                NSApplicationActivationPolicy::Accessory
-            });
-            settings::set_app_icon(mtm);
-            // Older versions started at login through a LaunchAgent.
-            if config::migrate_legacy_autostart() {
-                let wanted = APP.get().unwrap().config.lock().unwrap().autostart;
-                if wanted {
-                    if let Err(err) = config::set_autostart(true) {
-                        eprintln!("could not register the login item: {err}");
+            #[cfg(target_os = "macos")]
+            {
+                // LSUIElement-style behaviour: no Dock icon, no app menu.
+                // Menu bar only, unless the user also wants the Dock icon.
+                let in_dock = APP.get().unwrap().config.lock().unwrap().show_in_dock;
+                NSApp(mtm).setActivationPolicy(if in_dock {
+                    NSApplicationActivationPolicy::Regular
+                } else {
+                    NSApplicationActivationPolicy::Accessory
+                });
+                settings::set_app_icon(mtm);
+                // Older versions started at login through a LaunchAgent.
+                if config::migrate_legacy_autostart() {
+                    let wanted = APP.get().unwrap().config.lock().unwrap().autostart;
+                    if wanted {
+                        if let Err(err) = config::set_autostart(true) {
+                            eprintln!("could not register the login item: {err}");
+                        }
                     }
                 }
             }
-            // First launch: explain before macOS asks for notification access.
+            // First launch: explain before the system asks for notification access.
             if APP.get().unwrap().config.lock().unwrap().first_run {
+                #[cfg(target_os = "macos")]
                 settings::welcome(mtm);
+                #[cfg(windows)]
+                settings::welcome();
             }
+            #[cfg(target_os = "macos")]
             notify::init(mtm);
+            #[cfg(windows)]
+            notify::init();
             instance::listen();
             if std::env::var_os("WATER_SELFTEST").is_some() {
                 spawn_selftest();
@@ -303,9 +355,14 @@ fn main() {
             ])
             .expect("build tray menu");
 
-            let tray = TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                .with_icon_templated(icon::droplet())
+            let builder = TrayIconBuilder::new().with_menu(Box::new(menu));
+            // macOS tints a black-and-alpha template to match the menu bar;
+            // other trays get the coloured drop.
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_icon_templated(icon::droplet());
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.with_icon(icon::droplet_color());
+            let tray = builder
                 .with_tooltip(s.tray_tooltip)
                 .build()
                 .expect("create menu bar icon");
@@ -327,78 +384,18 @@ fn main() {
 
         match event {
             Event::UserEvent(UserEvent::Menu(id)) => {
-                match id.as_str() {
-                    "drink" => {
-                        let state = APP.get().unwrap();
-                        // Crossing the target (not just being above it) earns a cheer.
-                        let cheer = {
-                            let mut cfg = state.config.lock().unwrap();
-                            cfg.roll_day();
-                            cfg.glasses += 1;
-                            cfg.resolve_pending();
-                            cfg.save();
-                            (cfg.glasses == cfg.goal).then_some((cfg.goal, cfg.sound))
-                        };
-                        if let Some((goal, sound)) = cheer {
-                            notify::goal_reached(goal, sound);
-                        }
-                        // Just drank: the next reminder is a full interval away.
-                        let mut timer = state.timer.lock().unwrap();
-                        timer.remaining = timer.interval;
-                        timer.owed = false;
-                    }
-                    "undo" => {
-                        let state = APP.get().unwrap();
-                        state.config.lock().unwrap().undo_glass();
-                    }
-                    "snooze" => {
-                        let state = APP.get().unwrap();
-                        state.config.lock().unwrap().record_snooze();
-                        let mut timer = state.timer.lock().unwrap();
-                        timer.remaining = SNOOZE_SECS;
-                        timer.owed = false;
-                    }
-                    "dismiss" => {
-                        // From a notification button, or a notification that was
-                        // tapped or swiped away.
-                        let state = APP.get().unwrap();
-                        state.config.lock().unwrap().dismiss_pending();
-                    }
-                    "pause_1h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(3600))),
-                    "pause_2h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(7200))),
-                    "pause_tomorrow" => set_pause(Pause::Until(config::tomorrow_morning())),
-                    "pause_manual" => set_pause(Pause::Manual),
-                    "resume" => {
-                        let state = APP.get().unwrap();
-                        let mut timer = state.timer.lock().unwrap();
-                        timer.pause = Pause::Off;
-                        timer.remaining = timer.interval;
-                    }
-                    "settings" => settings::show(),
-                    "quit" => {
+                match run_action(&id) {
+                    After::Quit => {
                         *control_flow = ControlFlow::Exit;
                         return;
                     }
-                    _ => {}
+                    After::Settings => settings::show(),
+                    After::Nothing => {}
                 }
                 sync_ui(ui.as_ref());
             }
             Event::UserEvent(UserEvent::Tick) => {
-                let state = APP.get().unwrap();
-                let (silenced, held_back) = {
-                    let mut cfg = state.config.lock().unwrap();
-                    if cfg.roll_day() {
-                        cfg.save();
-                    }
-                    (cfg.reminders_silenced(), user_unavailable(&cfg))
-                };
-                if silenced {
-                    // Quiet hours and a met goal are skipped for good.
-                } else if held_back {
-                    state.timer.lock().unwrap().owed = true;
-                } else {
-                    deliver_reminder();
-                }
+                on_tick();
                 sync_ui(ui.as_ref());
             }
             Event::UserEvent(UserEvent::LanguageChanged) => {
@@ -430,8 +427,7 @@ fn main() {
                 ));
             }
             Event::UserEvent(UserEvent::Minute) => {
-                send_weekly_summary_if_due();
-                deliver_owed_reminder();
+                on_minute();
                 sync_ui(ui.as_ref());
             }
             Event::UserEvent(UserEvent::Refresh) => {
@@ -446,20 +442,131 @@ fn main() {
     });
 }
 
-fn sync_ui(ui: Option<&Ui>) {
-    settings::refresh();
-    let Some(ui) = ui else { return };
+/// What the caller still has to do after `run_action`.
+pub enum After {
+    Nothing,
+    Settings,
+    Quit,
+}
+
+/// A tray-menu action ("drink", "snooze", …), or one from a notification button.
+pub fn run_action(id: &str) -> After {
+        match id {
+            "drink" => {
+                let state = APP.get().unwrap();
+                // Crossing the target (not just being above it) earns a cheer.
+                let cheer = {
+                    let mut cfg = state.config.lock().unwrap();
+                    cfg.roll_day();
+                    cfg.glasses += 1;
+                    cfg.resolve_pending();
+                    cfg.save();
+                    (cfg.glasses == cfg.goal).then_some((cfg.goal, cfg.sound))
+                };
+                if let Some((goal, sound)) = cheer {
+                    notify::goal_reached(goal, sound);
+                }
+                // Just drank: the next reminder is a full interval away.
+                let mut timer = state.timer.lock().unwrap();
+                timer.remaining = timer.interval;
+                timer.owed = false;
+            }
+            "undo" => {
+                let state = APP.get().unwrap();
+                state.config.lock().unwrap().undo_glass();
+            }
+            "snooze" => {
+                let state = APP.get().unwrap();
+                state.config.lock().unwrap().record_snooze();
+                let mut timer = state.timer.lock().unwrap();
+                timer.remaining = SNOOZE_SECS;
+                timer.owed = false;
+            }
+            "dismiss" => {
+                // From a notification button, or a notification that was
+                // tapped or swiped away.
+                let state = APP.get().unwrap();
+                state.config.lock().unwrap().dismiss_pending();
+            }
+            "pause_1h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(3600))),
+            "pause_2h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(7200))),
+            "pause_tomorrow" => set_pause(Pause::Until(config::tomorrow_morning())),
+            "pause_manual" => set_pause(Pause::Manual),
+            "resume" => {
+                let state = APP.get().unwrap();
+                let mut timer = state.timer.lock().unwrap();
+                timer.pause = Pause::Off;
+                timer.remaining = timer.interval;
+            }
+            "settings" => return After::Settings,
+            "quit" => return After::Quit,
+            _ => {}
+        }
+    After::Nothing
+}
+
+/// The countdown reached zero: remind, hold back or skip.
+pub fn on_tick() {
+        let state = APP.get().unwrap();
+        let (silenced, held_back) = {
+            let mut cfg = state.config.lock().unwrap();
+            if cfg.roll_day() {
+                cfg.save();
+            }
+            (cfg.reminders_silenced(), user_unavailable(&cfg))
+        };
+        if silenced {
+            // Quiet hours and a met goal are skipped for good.
+        } else if held_back {
+            state.timer.lock().unwrap().owed = true;
+        } else {
+            deliver_reminder();
+        }
+}
+
+/// Once a minute: weekly summary and reminders that were held back.
+pub fn on_minute() {
+    send_weekly_summary_if_due();
+    deliver_owed_reminder();
+}
+
+/// Build-time helpers that render artwork and exit: `--write-icon out.png` (the
+/// app icon) and `--write-dmg-background out.png [--unsigned]` (the installer
+/// art). Returns an exit code when one of them ran.
+#[cfg(target_os = "macos")]
+fn build_tool(args: &[String]) -> Option<i32> {
+    if let [_, flag, path] = args {
+        if flag == "--write-icon" {
+            return Some(match settings::write_icon_png(path) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("could not write icon: {err}");
+                    1
+                }
+            });
+        }
+    }
+    if let [_, flag, path, rest @ ..] = args {
+        if flag == "--write-dmg-background" {
+            let unsigned = rest.iter().any(|a| a == "--unsigned");
+            return Some(match settings::write_dmg_background(path, unsigned) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("could not write background: {err}");
+                    1
+                }
+            });
+        }
+    }
+    None
+}
+
+/// "Glasses today: 5 / 8  ·  next in 12 min", the tray menu's first line.
+pub fn status_line() -> String {
     let state = APP.get().unwrap();
     let cfg = state.config.lock().unwrap();
     let timer = state.timer.lock().unwrap();
-
     let s = i18n::t();
-    match cfg.tray_style.as_str() {
-        "icon" => ui.tray.set_title(None::<&str>),
-        "progress" => ui.tray.set_title(Some(format!("{}/{}", cfg.glasses, cfg.goal))),
-        _ => ui.tray.set_title(Some(cfg.glasses.to_string())),
-    }
-    ui.undo.set_enabled(cfg.glasses > 0);
     let next = match timer.pause {
         Pause::Manual => s.paused.to_string(),
         Pause::Until(end) => s.status_paused_until.replace("{}", &config::clock_text(end)),
@@ -474,8 +581,27 @@ fn sync_ui(ui: Option<&Ui>) {
         next
     );
     debug_log(&format!("status: {line}"));
-    ui.status.set_text(line);
-    ui.resume.set_enabled(timer.paused());
+    line
+}
+
+#[cfg(target_os = "macos")]
+fn sync_ui(ui: Option<&Ui>) {
+    settings::refresh();
+    let Some(ui) = ui else { return };
+    let state = APP.get().unwrap();
+    let cfg = state.config.lock().unwrap();
+    let timer = state.timer.lock().unwrap();
+    match cfg.tray_style.as_str() {
+        "icon" => ui.tray.set_title(None::<&str>),
+        "progress" => ui.tray.set_title(Some(format!("{}/{}", cfg.glasses, cfg.goal))),
+        _ => ui.tray.set_title(Some(cfg.glasses.to_string())),
+    }
+    ui.undo.set_enabled(cfg.glasses > 0);
+    let (paused, glasses) = (timer.paused(), cfg.glasses);
+    drop((cfg, timer));
+    let _ = glasses;
+    ui.status.set_text(status_line());
+    ui.resume.set_enabled(paused);
 }
 
 /// The user is away from the Mac or in a meeting, and asked not to be
@@ -564,25 +690,23 @@ pub fn erase_history() {
 /// Run a menu action ("drink", "snooze", …) from somewhere else, e.g. a
 /// button on a notification.
 pub fn menu_action(id: &str) {
-    if let Some(proxy) = PROXY.get() {
-        let _ = proxy.send_event(UserEvent::Menu(id.to_string()));
-    }
+    emit(UserEvent::Menu(id.to_string()));
 }
 
 pub fn refresh_tray() {
-    if let Some(proxy) = PROXY.get() {
-        let _ = proxy.send_event(UserEvent::Refresh);
-    }
+    emit(UserEvent::Refresh);
 }
 
 pub fn language_changed() {
-    if let Some(proxy) = PROXY.get() {
-        let _ = proxy.send_event(UserEvent::LanguageChanged);
-    }
+    emit(UserEvent::LanguageChanged);
 }
 
 /// Opt out of App Nap while the app runs, so the 1-second timer isn't throttled.
 /// System sleep is still allowed.
+#[cfg(not(target_os = "macos"))]
+fn keep_timer_accurate() {}
+
+#[cfg(target_os = "macos")]
 fn keep_timer_accurate() {
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
@@ -591,6 +715,17 @@ fn keep_timer_accurate() {
     );
     // Held for the lifetime of the process.
     std::mem::forget(activity);
+}
+
+/// Windows apps have no console: problems are appended to `water.log` next to
+/// the config instead.
+#[cfg(windows)]
+pub fn win_log(message: &str) {
+    use std::io::Write;
+    let path = Config::path().with_file_name("water.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{message}");
+    }
 }
 
 /// Printed to stderr only when WATER_SELFTEST is set.
@@ -625,7 +760,7 @@ fn spawn_selftest() {
             ));
         };
         let tick = || {
-            let _ = PROXY.get().unwrap().send_event(UserEvent::Tick);
+            emit(UserEvent::Tick);
         };
 
         pause();
@@ -675,14 +810,14 @@ fn spawn_selftest() {
         pause();
         snapshot("tick while away (owed, no banner)");
         presence::FAKE_AWAY.store(false, std::sync::atomic::Ordering::SeqCst);
-        let _ = PROXY.get().unwrap().send_event(UserEvent::Minute);
+        emit(UserEvent::Minute);
         pause();
         snapshot("back again (owed delivered, timer full)");
         debug_log(&format!("camera in use: {}, away: {}", presence::in_meeting(), presence::is_away()));
 
         // Weekly summary, as if it were Sunday evening.
         config::FORCE_SUMMARY.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = PROXY.get().unwrap().send_event(UserEvent::Minute);
+        emit(UserEvent::Minute);
         pause();
         debug_log("SELFTEST DONE");
     });
@@ -707,13 +842,13 @@ fn spawn_guided_checks(mode: String) {
                         "banner check: glasses={glasses} snoozes={snoozes} dismissals={dismissals}"
                     ));
                 }
-                let _ = PROXY.get().unwrap().send_event(UserEvent::Tick);
+                emit(UserEvent::Tick);
                 sleep(Duration::from_secs(20));
             },
             _ => loop {
                 // Presence calls touch EventKit, which must stay on the main
                 // thread: ask the main loop through a Minute-like event.
-                let _ = PROXY.get().unwrap().send_event(UserEvent::Presence);
+                emit(UserEvent::Presence);
                 let _ = &state;
                 sleep(Duration::from_secs(3));
             },
