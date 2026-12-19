@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **Windows (preview).** A native WinUI 3 app: tray icon and menu, toast notifications with the same buttons, start at login, away/camera detection, and a settings window with the same four tabs, the seasonal banners and both secrets. The installer includes the Windows App Runtime. The menu bar icon style and the Dock option stay Mac-only. Installer and zip are built by CI.
 - History now lives in a small SQLite file (`history.sqlite`) next to `config.json` instead of inside it. Existing history is imported automatically on first launch (the old config is kept as `config.json.before-db-<time>`).
