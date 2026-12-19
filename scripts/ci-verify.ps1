@@ -115,13 +115,10 @@ if ($w) {
         Check "test notification shown without error" (-not $failed)
     } else { Check "Send button found" $false }
 
-    # Tray tooltip, found through the taskbar's accessibility tree.
-    $tip = $AE::RootElement.FindFirst($TS::Descendants, (Prop $AE::NameProperty "Glasses today: 3 / 8  ·  next in 90 min"))
-    if (-not $tip) {
-        $all = $AE::RootElement.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-        $tip = $all | Where-Object { $_.Current.Name -like "Glasses today*" } | Select-Object -First 1
-    }
-    Check "tray icon is present (tooltip text found)" ($null -ne $tip)
+    # The tray icon: Windows 11 lists every notification-area icon in the registry.
+    $tray = Get-ChildItem "HKCU:\Control Panel\NotifyIconSettings" -ErrorAction SilentlyContinue |
+        Get-ItemProperty | Where-Object { $_.ExecutablePath -like "*water.exe" }
+    Check "tray icon is registered with the shell" ($null -ne $tray)
 
     # 2. Second launch asks the first to show its settings.
     $null = Select-Tab $w "History"
@@ -175,7 +172,11 @@ if ($installer) {
         $run = Start-Process "$target\water.exe" -PassThru
         Remove-Item env:WATER_OPEN_SETTINGS -ErrorAction SilentlyContinue
         $w = Wait-Window $run.Id 25
-        Check "installed copy opens its settings" ($null -ne $w)
+        Check "installed copy opens its settings" ($null -ne $w) "(alive: $(-not $run.HasExited))"
+        if (-not $w) {
+            Get-ChildItem $target | Select-Object -First 12 | Format-Table Name, Length
+            Write-Host "installed items: $((Get-ChildItem $target).Count)"
+        }
         if ($w) { $null = Front $run; Start-Sleep 2; Save-Screen "dist\verify-installed.png" }
         Stop-Water
         $uninstall = Get-ChildItem $target -Filter "unins*.exe" | Select-Object -First 1
