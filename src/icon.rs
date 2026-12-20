@@ -36,8 +36,14 @@ pub(crate) fn polygon() -> Vec<Point> {
         for i in 1..=STEPS {
             let t = i as f64 / STEPS as f64;
             let u = 1.0 - t;
-            let x = u * u * u * from.0 + 3.0 * u * u * t * c1.0 + 3.0 * u * t * t * c2.0 + t * t * t * to.0;
-            let y = u * u * u * from.1 + 3.0 * u * u * t * c1.1 + 3.0 * u * t * t * c2.1 + t * t * t * to.1;
+            let x = u * u * u * from.0
+                + 3.0 * u * u * t * c1.0
+                + 3.0 * u * t * t * c2.0
+                + t * t * t * to.0;
+            let y = u * u * u * from.1
+                + 3.0 * u * u * t * c1.1
+                + 3.0 * u * t * t * c2.1
+                + t * t * t * to.1;
             points.push((x, y));
         }
         from = to;

@@ -2,7 +2,10 @@
 //! while they would only pile up unseen or interrupt a call.
 
 use block2::RcBlock;
-use objc2::{rc::Retained, runtime::{AnyObject, Bool, NSObjectProtocol}};
+use objc2::{
+    rc::Retained,
+    runtime::{AnyObject, Bool, NSObjectProtocol},
+};
 use objc2_event_kit::{EKAuthorizationStatus, EKEntityType, EKEventStatus, EKEventStore};
 use objc2_foundation::{NSDate, NSDictionary, NSError, NSString};
 use std::{cell::RefCell, ffi::c_void};
@@ -24,7 +27,9 @@ pub static FAKE_AWAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// Screen locked, display asleep, or no input for a while.
 pub fn is_away() -> bool {
     FAKE_AWAY.load(std::sync::atomic::Ordering::SeqCst)
-        || screen_locked() || display_asleep() || idle_seconds() >= AWAY_IDLE_SECS
+        || screen_locked()
+        || display_asleep()
+        || idle_seconds() >= AWAY_IDLE_SECS
 }
 
 fn idle_seconds() -> f64 {
@@ -39,8 +44,11 @@ fn display_asleep() -> bool {
 fn screen_locked() -> bool {
     // The session dictionary only has this key while the screen is locked.
     let raw = unsafe { CGSessionCopyCurrentDictionary() };
-    let Some(dict) = (unsafe { Retained::from_raw(raw) }) else { return false };
-    dict.objectForKey(&NSString::from_str("CGSSessionScreenIsLocked")).is_some()
+    let Some(dict) = (unsafe { Retained::from_raw(raw) }) else {
+        return false;
+    };
+    dict.objectForKey(&NSString::from_str("CGSSessionScreenIsLocked"))
+        .is_some()
 }
 
 // ---- meetings ----
@@ -81,10 +89,15 @@ fn fourcc(code: &[u8; 4]) -> u32 {
 fn camera_in_use() -> bool {
     const SYSTEM_OBJECT: u32 = 1;
     let global = fourcc(b"glob");
-    let devices = PropertyAddress { selector: fourcc(b"dev#"), scope: global, element: 0 };
+    let devices = PropertyAddress {
+        selector: fourcc(b"dev#"),
+        scope: global,
+        element: 0,
+    };
     let mut size = 0u32;
     unsafe {
-        if CMIOObjectGetPropertyDataSize(SYSTEM_OBJECT, &devices, 0, std::ptr::null(), &mut size) != 0
+        if CMIOObjectGetPropertyDataSize(SYSTEM_OBJECT, &devices, 0, std::ptr::null(), &mut size)
+            != 0
             || size == 0
         {
             return false;
@@ -103,7 +116,11 @@ fn camera_in_use() -> bool {
         {
             return false;
         }
-        let running = PropertyAddress { selector: fourcc(b"gone"), scope: global, element: 0 };
+        let running = PropertyAddress {
+            selector: fourcc(b"gone"),
+            scope: global,
+            element: 0,
+        };
         ids.iter().take(used as usize / 4).any(|&device| {
             let mut value = 0u32;
             let mut got = 0u32;
@@ -171,11 +188,14 @@ fn calendar_meeting_now() -> bool {
         let now = NSDate::now();
         let soon = NSDate::dateWithTimeIntervalSinceNow(60.0);
         let predicate = store.predicateForEventsWithStartDate_endDate_calendars(&now, &soon, None);
-        store.eventsMatchingPredicate(&predicate).iter().any(|event| {
-            !event.isAllDay()
-                && event.status() != EKEventStatus::Canceled
-                && event.attendees().is_some_and(|people| people.count() >= 2)
-        })
+        store
+            .eventsMatchingPredicate(&predicate)
+            .iter()
+            .any(|event| {
+                !event.isAllDay()
+                    && event.status() != EKEventStatus::Canceled
+                    && event.attendees().is_some_and(|people| people.count() >= 2)
+            })
     }
 }
 

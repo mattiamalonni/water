@@ -2,7 +2,7 @@
 //! tray icon with its menu and the settings window. The countdown thread, the
 //! toasts and the second-launch listener talk to it through `crate::emit`.
 
-use crate::{config, i18n, notify, settings, UserEvent};
+use crate::{UserEvent, config, i18n, notify, settings};
 use std::{cell::RefCell, collections::VecDeque, sync::Mutex};
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetTimer};
 use windows_reactor::*;

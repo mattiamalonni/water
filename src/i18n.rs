@@ -3,8 +3,22 @@
 
 use std::sync::RwLock;
 
-pub const CHOICES: [&str; 12] = ["auto", "it", "en", "fr", "de", "es", "pt", "nl", "pl", "ru", "ja", "zh"];
-const NATIVE_NAMES: [&str; 11] = ["Italiano", "English", "Français", "Deutsch", "Español", "Português", "Nederlands", "Polski", "Русский", "日本語", "简体中文"];
+pub const CHOICES: [&str; 12] = [
+    "auto", "it", "en", "fr", "de", "es", "pt", "nl", "pl", "ru", "ja", "zh",
+];
+const NATIVE_NAMES: [&str; 11] = [
+    "Italiano",
+    "English",
+    "Français",
+    "Deutsch",
+    "Español",
+    "Português",
+    "Nederlands",
+    "Polski",
+    "Русский",
+    "日本語",
+    "简体中文",
+];
 
 /// How a count picks between "glass", "glasses" and friends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,9 +210,37 @@ static IT: Strings = Strings {
     hist_drank: "Bevuti",
     hist_snoozed: "Rimandati",
     hist_dismissed: "Ignorati",
-    months: ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
-    months_short: ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"],
-    months_of: ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
+    months: [
+        "gennaio",
+        "febbraio",
+        "marzo",
+        "aprile",
+        "maggio",
+        "giugno",
+        "luglio",
+        "agosto",
+        "settembre",
+        "ottobre",
+        "novembre",
+        "dicembre",
+    ],
+    months_short: [
+        "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
+    ],
+    months_of: [
+        "gennaio",
+        "febbraio",
+        "marzo",
+        "aprile",
+        "maggio",
+        "giugno",
+        "luglio",
+        "agosto",
+        "settembre",
+        "ottobre",
+        "novembre",
+        "dicembre",
+    ],
     weekdays: ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -312,9 +354,37 @@ static EN: Strings = Strings {
     hist_drank: "Drank",
     hist_snoozed: "Snoozed",
     hist_dismissed: "Dismissed",
-    months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
-    months_short: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-    months_of: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    months: [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    months_short: [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ],
+    months_of: [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
     weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -428,9 +498,37 @@ static FR: Strings = Strings {
     hist_drank: "Bus",
     hist_snoozed: "Reportés",
     hist_dismissed: "Ignorés",
-    months: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
-    months_short: ["jan", "fév", "mar", "avr", "mai", "jun", "jul", "aoû", "sep", "oct", "nov", "déc"],
-    months_of: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+    months: [
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre",
+    ],
+    months_short: [
+        "jan", "fév", "mar", "avr", "mai", "jun", "jul", "aoû", "sep", "oct", "nov", "déc",
+    ],
+    months_of: [
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre",
+    ],
     weekdays: ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -544,9 +642,37 @@ static DE: Strings = Strings {
     hist_drank: "Getrunken",
     hist_snoozed: "Verschoben",
     hist_dismissed: "Ignoriert",
-    months: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
-    months_short: ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"],
-    months_of: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+    months: [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ],
+    months_short: [
+        "Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
+    ],
+    months_of: [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ],
     weekdays: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -660,9 +786,37 @@ static ES: Strings = Strings {
     hist_drank: "Bebidos",
     hist_snoozed: "Pospuestos",
     hist_dismissed: "Ignorados",
-    months: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
-    months_short: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
-    months_of: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+    months: [
+        "enero",
+        "febrero",
+        "marzo",
+        "abril",
+        "mayo",
+        "junio",
+        "julio",
+        "agosto",
+        "septiembre",
+        "octubre",
+        "noviembre",
+        "diciembre",
+    ],
+    months_short: [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ],
+    months_of: [
+        "enero",
+        "febrero",
+        "marzo",
+        "abril",
+        "mayo",
+        "junio",
+        "julio",
+        "agosto",
+        "septiembre",
+        "octubre",
+        "noviembre",
+        "diciembre",
+    ],
     weekdays: ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -776,9 +930,37 @@ static PT: Strings = Strings {
     hist_drank: "Bebidos",
     hist_snoozed: "Adiados",
     hist_dismissed: "Ignorados",
-    months: ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
-    months_short: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"],
-    months_of: ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+    months: [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+    ],
+    months_short: [
+        "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+    ],
+    months_of: [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+    ],
     weekdays: ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -892,9 +1074,37 @@ static NL: Strings = Strings {
     hist_drank: "Gedronken",
     hist_snoozed: "Uitgesteld",
     hist_dismissed: "Genegeerd",
-    months: ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"],
-    months_short: ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"],
-    months_of: ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"],
+    months: [
+        "januari",
+        "februari",
+        "maart",
+        "april",
+        "mei",
+        "juni",
+        "juli",
+        "augustus",
+        "september",
+        "oktober",
+        "november",
+        "december",
+    ],
+    months_short: [
+        "jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec",
+    ],
+    months_of: [
+        "januari",
+        "februari",
+        "maart",
+        "april",
+        "mei",
+        "juni",
+        "juli",
+        "augustus",
+        "september",
+        "oktober",
+        "november",
+        "december",
+    ],
     weekdays: ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"],
     plural: Plural::OneOther,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -1008,9 +1218,37 @@ static PL: Strings = Strings {
     hist_drank: "Wypite",
     hist_snoozed: "Odłożone",
     hist_dismissed: "Odrzucone",
-    months: ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"],
-    months_short: ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"],
-    months_of: ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"],
+    months: [
+        "styczeń",
+        "luty",
+        "marzec",
+        "kwiecień",
+        "maj",
+        "czerwiec",
+        "lipiec",
+        "sierpień",
+        "wrzesień",
+        "październik",
+        "listopad",
+        "grudzień",
+    ],
+    months_short: [
+        "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
+    ],
+    months_of: [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia",
+    ],
     weekdays: ["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Nd"],
     plural: Plural::Polish,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -1124,9 +1362,37 @@ static RU: Strings = Strings {
     hist_drank: "Выпито",
     hist_snoozed: "Отложено",
     hist_dismissed: "Пропущено",
-    months: ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"],
-    months_short: ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"],
-    months_of: ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"],
+    months: [
+        "январь",
+        "февраль",
+        "март",
+        "апрель",
+        "май",
+        "июнь",
+        "июль",
+        "август",
+        "сентябрь",
+        "октябрь",
+        "ноябрь",
+        "декабрь",
+    ],
+    months_short: [
+        "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+    ],
+    months_of: [
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    ],
     weekdays: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
     plural: Plural::Russian,
     fmt_week_same: "{d1}–{d2} {m} {y}",
@@ -1240,9 +1506,15 @@ static JA: Strings = Strings {
     hist_drank: "飲んだ",
     hist_snoozed: "後で",
     hist_dismissed: "無視",
-    months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
-    months_short: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
-    months_of: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    months: [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ],
+    months_short: [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ],
+    months_of: [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ],
     weekdays: ["月", "火", "水", "木", "金", "土", "日"],
     plural: Plural::Single,
     fmt_week_same: "{y}年{m}{d1}日〜{d2}日",
@@ -1356,9 +1628,15 @@ static ZH: Strings = Strings {
     hist_drank: "已喝",
     hist_snoozed: "已推迟",
     hist_dismissed: "已忽略",
-    months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
-    months_short: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
-    months_of: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    months: [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ],
+    months_short: [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ],
+    months_of: [
+        "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+    ],
     weekdays: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
     plural: Plural::Single,
     fmt_week_same: "{y}年{m}{d1}日–{d2}日",
@@ -1526,7 +1804,9 @@ pub fn system_language() -> Option<&'static str> {
 #[cfg(target_os = "macos")]
 fn preferred_languages() -> Vec<String> {
     let languages = objc2_foundation::NSLocale::preferredLanguages();
-    (0..languages.count()).map(|i| languages.objectAtIndex(i).to_string()).collect()
+    (0..languages.count())
+        .map(|i| languages.objectAtIndex(i).to_string())
+        .collect()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1570,7 +1850,13 @@ pub fn glasses_in(s: &Strings, count: u32) -> String {
     let tens = count % 100;
     let unit = match s.plural {
         Plural::Single => s.glass_many,
-        Plural::OneOther => if count == 1 { s.glass_one } else { s.glass_many },
+        Plural::OneOther => {
+            if count == 1 {
+                s.glass_one
+            } else {
+                s.glass_many
+            }
+        }
         Plural::Russian => {
             if count % 10 == 1 && tens != 11 {
                 s.glass_one
@@ -1605,11 +1891,35 @@ mod tests {
         // Exactly one separator; everything after it is sorted by name and
         // never repeats what came before.
         let sep = entries.iter().position(|e| *e == Entry::Separator).unwrap();
-        assert_eq!(entries.iter().filter(|e| **e == Entry::Separator).count(), 1);
-        let before: Vec<&str> = entries[1..sep].iter().filter_map(|e| if let Entry::Language(c) = e { Some(*c) } else { None }).collect();
-        let after: Vec<&str> = entries[sep + 1..].iter().filter_map(|e| if let Entry::Language(c) = e { Some(*c) } else { None }).collect();
+        assert_eq!(
+            entries.iter().filter(|e| **e == Entry::Separator).count(),
+            1
+        );
+        let before: Vec<&str> = entries[1..sep]
+            .iter()
+            .filter_map(|e| {
+                if let Entry::Language(c) = e {
+                    Some(*c)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let after: Vec<&str> = entries[sep + 1..]
+            .iter()
+            .filter_map(|e| {
+                if let Entry::Language(c) = e {
+                    Some(*c)
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert!(before.len() <= 1);
-        let names: Vec<String> = after.iter().map(|c| native_name(c).to_lowercase()).collect();
+        let names: Vec<String> = after
+            .iter()
+            .map(|c| native_name(c).to_lowercase())
+            .collect();
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
@@ -1648,14 +1958,47 @@ mod tests {
     fn every_language_fills_every_field() {
         for code in CHOICES.iter().skip(1) {
             let s = strings_for(code);
-            for text in [s.tab_settings, s.menu_drink, s.summary_body, s.fmt_week_same, s.fmt_week_cross, s.fmt_month, s.fmt_day_month, s.glass_one, s.glass_few, s.glass_many] {
+            for text in [
+                s.tab_settings,
+                s.menu_drink,
+                s.summary_body,
+                s.fmt_week_same,
+                s.fmt_week_cross,
+                s.fmt_month,
+                s.fmt_day_month,
+                s.glass_one,
+                s.glass_few,
+                s.glass_many,
+            ] {
                 assert!(!text.is_empty(), "empty string in {code}");
             }
-            assert!(s.months.iter().chain(s.months_of.iter()).chain(s.months_short.iter()).chain(s.weekdays.iter()).all(|m| !m.is_empty()), "{code}");
+            assert!(
+                s.months
+                    .iter()
+                    .chain(s.months_of.iter())
+                    .chain(s.months_short.iter())
+                    .chain(s.weekdays.iter())
+                    .all(|m| !m.is_empty()),
+                "{code}"
+            );
             // Placeholders the code relies on must survive translation.
-            assert!(s.status.contains("{}") && s.status_next.contains("{}") && s.notify_goal.contains("{}"), "{code}");
-            assert!(s.summary_body.contains("{total}") && s.summary_body.contains("{days}") && s.summary_body.contains("{delta}") && s.summary_body.contains("{avg}"), "{code}");
-            assert!(s.edit_day_title.contains("{}") && s.status_paused_until.contains("{}"), "{code}");
+            assert!(
+                s.status.contains("{}")
+                    && s.status_next.contains("{}")
+                    && s.notify_goal.contains("{}"),
+                "{code}"
+            );
+            assert!(
+                s.summary_body.contains("{total}")
+                    && s.summary_body.contains("{days}")
+                    && s.summary_body.contains("{delta}")
+                    && s.summary_body.contains("{avg}"),
+                "{code}"
+            );
+            assert!(
+                s.edit_day_title.contains("{}") && s.status_paused_until.contains("{}"),
+                "{code}"
+            );
         }
     }
 }

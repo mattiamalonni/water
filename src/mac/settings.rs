@@ -4,28 +4,30 @@
 //! button.
 
 use crate::{
-    config, icon,
+    APP, config,
     history::{self, Period},
-    i18n, APP,
+    i18n, icon,
 };
 use objc2::{
-    define_class, extern_methods, msg_send,
+    AnyThread, MainThreadMarker, MainThreadOnly, define_class, extern_methods, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject, ProtocolObject},
-    sel, AnyThread, MainThreadMarker, MainThreadOnly,
+    sel,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSAlert, NSApp, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSBezierPath, NSBox,
-    NSBoxType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSEvent, NSFont, NSMenuItem,
-    NSFontAttributeName, NSFontWeightSemibold, NSForegroundColorAttributeName, NSGradient,
-    NSImage, NSImageScaling, NSPopUpButton, NSSegmentDistribution, NSSegmentSwitchTracking, NSSegmentedControl,
-    NSSlider, NSStepper, NSStringDrawing, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSAccessibility, NSAlert, NSApp, NSApplicationActivationPolicy, NSAutoresizingMaskOptions,
+    NSBackingStoreType, NSBezelStyle, NSBezierPath, NSBox, NSBoxType, NSButton, NSColor,
+    NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
+    NSDatePickerStyle, NSEvent, NSFont, NSFontAttributeName, NSFontWeightSemibold,
+    NSForegroundColorAttributeName, NSGradient, NSImage, NSImageScaling, NSMenuItem, NSPopUpButton,
+    NSSegmentDistribution, NSSegmentSwitchTracking, NSSegmentedControl, NSSlider, NSStepper,
+    NSStringDrawing, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{
-    NSTimer, NSArray, NSCalendar, NSCalendarOptions, NSCalendarUnit, NSDate, NSDictionary, NSObjectProtocol,
-    NSPoint, NSRect, NSSize, NSString,
+    NSArray, NSCalendar, NSCalendarOptions, NSCalendarUnit, NSDate, NSDictionary, NSObjectProtocol,
+    NSPoint, NSRect, NSSize, NSString, NSTimer,
 };
 use std::cell::{Cell, RefCell};
 
@@ -49,7 +51,8 @@ const TAB_HISTORY: isize = 2;
 const TAB_ABOUT: isize = 3;
 /// Five rows (version, updates, support, diagnostics, data) and a licence line.
 const ABOUT_ROWS: f64 = 5.0;
-const ABOUT_PAGE_H: f64 = BOTTOM + 16.0 + 10.0 + ABOUT_ROWS * ROW_H + 20.0 + 18.0 + 4.0 + 28.0 + 10.0 + 56.0;
+const ABOUT_PAGE_H: f64 =
+    BOTTOM + 16.0 + 10.0 + ABOUT_ROWS * ROW_H + 20.0 + 18.0 + 4.0 + 28.0 + 10.0 + 56.0;
 const REPO_URL: &str = "https://github.com/mattiamalonni/water";
 /// Section caption above a card: 18pt label + 6pt gap.
 const HEADING_H: f64 = 24.0;
@@ -69,7 +72,12 @@ const SLOT_H: f64 = 80.0;
 /// Height of the quiet-hours card: heading row plus one block per slot (or a
 /// single row saying there are none).
 fn quiet_height(slots: usize) -> f64 {
-    ROW_H + if slots == 0 { ROW_H } else { slots as f64 * SLOT_H }
+    ROW_H
+        + if slots == 0 {
+            ROW_H
+        } else {
+            slots as f64 * SLOT_H
+        }
 }
 
 /// Card under the quiet hours: skip when away / during meetings.
@@ -78,12 +86,7 @@ const SKIP_H: f64 = 2.0 * ROW_H;
 const GOAL_H: f64 = 2.0 * ROW_H;
 
 fn reminders_page_h(slots: usize) -> f64 {
-    BOTTOM
-        + SKIP_H
-        + GAP
-        + quiet_height(slots)
-        + GAP
-        + GOAL_H
+    BOTTOM + SKIP_H + GAP + quiet_height(slots) + GAP + GOAL_H
 }
 
 fn page_h(tab: isize) -> f64 {
@@ -107,7 +110,11 @@ const MAX_MINUTES: f64 = 120.0;
 const STEP_MINUTES: f64 = 5.0;
 
 /// Start time, end time and day selector of one quiet-hours slot.
-type SlotControls = (Retained<NSDatePicker>, Retained<NSDatePicker>, Retained<NSSegmentedControl>);
+type SlotControls = (
+    Retained<NSDatePicker>,
+    Retained<NSDatePicker>,
+    Retained<NSSegmentedControl>,
+);
 
 struct Fields {
     tab: Retained<NSSegmentedControl>,
@@ -519,7 +526,10 @@ fn draw_text_left(text: &str, x: f64, y: f64, size: f64, color: &NSColor, bold: 
 fn droplet_image(size: f64) -> Retained<NSImage> {
     let draw = block2::RcBlock::new(move |rect: NSRect| {
         let path = droplet_path(NSRect::new(
-            NSPoint::new(rect.origin.x + rect.size.width * 0.1, rect.origin.y + rect.size.height * 0.05),
+            NSPoint::new(
+                rect.origin.x + rect.size.width * 0.1,
+                rect.origin.y + rect.size.height * 0.05,
+            ),
             NSSize::new(rect.size.width * 0.8, rect.size.height * 0.9),
         ));
         if let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
@@ -540,7 +550,10 @@ fn app_icon_image() -> Retained<NSImage> {
     let draw = block2::RcBlock::new(|rect: NSRect| {
         let tile = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
             NSRect::new(
-                NSPoint::new(rect.origin.x + rect.size.width * 0.06, rect.origin.y + rect.size.height * 0.06),
+                NSPoint::new(
+                    rect.origin.x + rect.size.width * 0.06,
+                    rect.origin.y + rect.size.height * 0.06,
+                ),
                 NSSize::new(rect.size.width * 0.88, rect.size.height * 0.88),
             ),
             rect.size.width * 0.2,
@@ -554,7 +567,10 @@ fn app_icon_image() -> Retained<NSImage> {
             gradient.drawInBezierPath_angle(&tile, -90.0);
         }
         let drop = droplet_path(NSRect::new(
-            NSPoint::new(rect.origin.x + rect.size.width * 0.27, rect.origin.y + rect.size.height * 0.24),
+            NSPoint::new(
+                rect.origin.x + rect.size.width * 0.27,
+                rect.origin.y + rect.size.height * 0.24,
+            ),
             NSSize::new(rect.size.width * 0.46, rect.size.height * 0.52),
         ));
         rgb(1.0, 1.0, 1.0, 0.96).setFill();
@@ -572,16 +588,19 @@ pub fn set_app_icon(mtm: MainThreadMarker) {
 /// the bundle's icon from the same drawing as everything else).
 pub fn write_icon_png(path: &str) -> Result<(), String> {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
-    let tiff = app_icon_image().TIFFRepresentation().ok_or("no image data")?;
+    let tiff = app_icon_image()
+        .TIFFRepresentation()
+        .ok_or("no image data")?;
     let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("no bitmap")?;
     let png = unsafe {
-        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new())
+        rep.representationUsingType_properties(
+            NSBitmapImageFileType::PNG,
+            &objc2_foundation::NSDictionary::new(),
+        )
     }
     .ok_or("PNG encoding failed")?;
     std::fs::write(path, png.to_vec()).map_err(|e| e.to_string())
 }
-
-
 
 /// Ask before erasing the whole history.
 fn confirm_reset() {
@@ -654,7 +673,14 @@ fn dmg_background_image(k: f64, unsigned: bool) -> Retained<NSImage> {
         ) {
             fill.drawInBezierPath_angle(&droplet_path(drop_rect), -90.0);
         }
-        draw_text_styled("Water", w / 2.0, drop_rect.origin.y - 40.0 * k, 30.0 * k, &navy, true);
+        draw_text_styled(
+            "Water",
+            w / 2.0,
+            drop_rect.origin.y - 40.0 * k,
+            30.0 * k,
+            &navy,
+            true,
+        );
         draw_text_styled(
             "Drag Water to the Applications folder",
             w / 2.0,
@@ -704,7 +730,10 @@ fn write_png(image: &NSImage, path: &str) -> Result<(), String> {
     let tiff = image.TIFFRepresentation().ok_or("no image data")?;
     let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("no bitmap")?;
     let png = unsafe {
-        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new())
+        rep.representationUsingType_properties(
+            NSBitmapImageFileType::PNG,
+            &objc2_foundation::NSDictionary::new(),
+        )
     }
     .ok_or("PNG encoding failed")?;
     std::fs::write(path, png.to_vec()).map_err(|e| e.to_string())
@@ -715,7 +744,10 @@ fn write_png(image: &NSImage, path: &str) -> Result<(), String> {
 /// corners and a soft shadow. Meant to run against a demo config (see
 /// `scripts/screenshots.sh`).
 pub fn write_screenshots(dir: &str) -> Result<(), String> {
-    use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSShadow};
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSShadow,
+    };
     use objc2_foundation::{NSDate, NSRunLoop};
 
     let mtm = MainThreadMarker::new().ok_or("must run on the main thread")?;
@@ -727,9 +759,18 @@ pub fn write_screenshots(dir: &str) -> Result<(), String> {
     };
 
     for dark in [true, false] {
-        let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+        let name = unsafe {
+            if dark {
+                NSAppearanceNameDarkAqua
+            } else {
+                NSAppearanceNameAqua
+            }
+        };
         window.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
-        for (tab, label) in ["settings", "reminders", "history", "about"].iter().enumerate() {
+        for (tab, label) in ["settings", "reminders", "history", "about"]
+            .iter()
+            .enumerate()
+        {
             FIELDS.with(|f| {
                 if let Some(fields) = f.borrow().as_ref() {
                     fields.tab.setSelectedSegment(tab as isize);
@@ -786,7 +827,10 @@ pub fn write_screenshots(dir: &str) -> Result<(), String> {
                 objc2::runtime::Bool::YES
             });
             let image = NSImage::imageWithSize_flipped_drawingHandler(canvas, false, &draw);
-            write_png(&image, &format!("{dir}/{label}-{}.png", if dark { "dark" } else { "light" }))?;
+            write_png(
+                &image,
+                &format!("{dir}/{label}-{}.png", if dark { "dark" } else { "light" }),
+            )?;
         }
     }
     let _ = mtm;
@@ -807,7 +851,10 @@ fn day_label(date: &str) -> String {
             i18n::t().fmt_day_month,
             &[
                 ("d", d.day().to_string()),
-                ("m", i18n::t().months_short[d.month() as usize - 1].to_string()),
+                (
+                    "m",
+                    i18n::t().months_short[d.month() as usize - 1].to_string(),
+                ),
             ],
         ),
         None => date.to_string(),
@@ -820,7 +867,9 @@ fn edit_day(date: &str, current: [u32; 3]) {
     let mtm = MainThreadMarker::new().expect("alerts run on the main thread");
     let s = i18n::t();
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(&s.edit_day_title.replace("{}", &day_label(date))));
+    alert.setMessageText(&NSString::from_str(
+        &s.edit_day_title.replace("{}", &day_label(date)),
+    ));
     alert.setInformativeText(&NSString::from_str(s.edit_day_info));
     unsafe { alert.setIcon(Some(&droplet_image(64.0))) };
     alert.addButtonWithTitle(&NSString::from_str(s.button_save));
@@ -842,7 +891,10 @@ fn edit_day(date: &str, current: [u32; 3]) {
     for (i, (label, color, value)) in rows.iter().enumerate() {
         let y = height - row_h * (i as f64 + 1.0);
         let text = NSTextField::labelWithString(&NSString::from_str(label), mtm);
-        text.setFrame(NSRect::new(NSPoint::new(0.0, y + 4.0), NSSize::new(label_w, 20.0)));
+        text.setFrame(NSRect::new(
+            NSPoint::new(0.0, y + 4.0),
+            NSSize::new(label_w, 20.0),
+        ));
         text.setTextColor(Some(color));
         text.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe {
             NSFontWeightSemibold
@@ -851,7 +903,10 @@ fn edit_day(date: &str, current: [u32; 3]) {
 
         let field = NSTextField::initWithFrame(
             NSTextField::alloc(mtm),
-            NSRect::new(NSPoint::new(width - field_w, y + 2.0), NSSize::new(field_w, 24.0)),
+            NSRect::new(
+                NSPoint::new(width - field_w, y + 2.0),
+                NSSize::new(field_w, 24.0),
+            ),
         );
         field.setStringValue(&NSString::from_str(&value.to_string()));
         field.setAlignment(NSTextAlignment::Center);
@@ -866,7 +921,13 @@ fn edit_day(date: &str, current: [u32; 3]) {
         return;
     }
     let read = |i: usize| -> u32 {
-        fields[i].stringValue().to_string().trim().parse().unwrap_or(current[i]).min(99)
+        fields[i]
+            .stringValue()
+            .to_string()
+            .trim()
+            .parse()
+            .unwrap_or(current[i])
+            .min(99)
     };
     let state = APP.get().expect("app state initialised");
     state
@@ -913,7 +974,11 @@ fn draw_chart(bounds: NSRect) {
         let few = n <= 12;
 
         let lighter = |series: usize| series_color(series).colorWithAlphaComponent(0.85);
-        let strong = [rgb(0.10, 0.45, 0.95, 1.0), rgb(0.98, 0.55, 0.05, 1.0), rgb(0.90, 0.25, 0.25, 1.0)];
+        let strong = [
+            rgb(0.10, 0.45, 0.95, 1.0),
+            rgb(0.98, 0.55, 0.05, 1.0),
+            rgb(0.90, 0.25, 0.25, 1.0),
+        ];
         let green = rgb(0.20, 0.78, 0.55, 1.0);
 
         for (i, bar) in chart.bars.iter().enumerate() {
@@ -941,7 +1006,11 @@ fn draw_chart(bounds: NSRect) {
             let total: u32 = values.iter().sum();
             if total == 0 {
                 if few || i == 0 || (i + 1) % 5 == 0 {
-                    let color = if bar.current { NSColor::labelColor() } else { NSColor::secondaryLabelColor() };
+                    let color = if bar.current {
+                        NSColor::labelColor()
+                    } else {
+                        NSColor::secondaryLabelColor()
+                    };
                     draw_text(&bar.label, x + bar_w / 2.0, 8.0, 10.0, &color);
                 }
                 continue;
@@ -950,7 +1019,13 @@ fn draw_chart(bounds: NSRect) {
             // Heights, with a thin minimum so a lone snooze stays visible.
             let heights: Vec<f64> = values
                 .iter()
-                .map(|&v| if v == 0 { 0.0 } else { (plot_h * v as f64 / max).max(2.5) })
+                .map(|&v| {
+                    if v == 0 {
+                        0.0
+                    } else {
+                        (plot_h * v as f64 / max).max(2.5)
+                    }
+                })
                 .collect();
             let stack: f64 = heights.iter().sum::<f64>().max(radius * 2.0);
 
@@ -977,7 +1052,11 @@ fn draw_chart(bounds: NSRect) {
                 color.setFill();
                 // The last segment runs to the top so no hairline shows.
                 let top_of_stack = series == values.iter().rposition(|&v| v > 0).unwrap_or(0);
-                let seg_h = if top_of_stack { pad_b + stack - y } else { height };
+                let seg_h = if top_of_stack {
+                    pad_b + stack - y
+                } else {
+                    height
+                };
                 NSBezierPath::fillRect(NSRect::new(NSPoint::new(x, y), NSSize::new(bar_w, seg_h)));
 
                 y += height;
@@ -985,7 +1064,11 @@ fn draw_chart(bounds: NSRect) {
             objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
 
             if few || i == 0 || (i + 1) % 5 == 0 {
-                let color = if bar.current { NSColor::labelColor() } else { NSColor::secondaryLabelColor() };
+                let color = if bar.current {
+                    NSColor::labelColor()
+                } else {
+                    NSColor::secondaryLabelColor()
+                };
                 draw_text(&bar.label, x + bar_w / 2.0, 8.0, 10.0, &color);
             }
         }
@@ -999,12 +1082,17 @@ fn draw_chart(bounds: NSRect) {
             let dash = [4.0_f64, 3.0];
             unsafe { line.setLineDash_count_phase(dash.as_ptr(), 2, 0.0) };
             line.setLineWidth(1.0);
-            NSColor::labelColor().colorWithAlphaComponent(0.35).setStroke();
+            NSColor::labelColor()
+                .colorWithAlphaComponent(0.35)
+                .setStroke();
             line.stroke();
         }
 
         // Numbers of the hovered day, in a small bubble above its bar.
-        if let Some(bar) = HOVER.with(|h| h.get()).and_then(|i| chart.bars.get(i).map(|b| (i, b))) {
+        if let Some(bar) = HOVER
+            .with(|h| h.get())
+            .and_then(|i| chart.bars.get(i).map(|b| (i, b)))
+        {
             let (i, bar) = bar;
             if !bar.future {
                 let rows = [
@@ -1034,13 +1122,24 @@ fn draw_chart(bounds: NSRect) {
                     8.0,
                     8.0,
                 );
-                NSColor::windowBackgroundColor().colorWithAlphaComponent(0.97).setFill();
+                NSColor::windowBackgroundColor()
+                    .colorWithAlphaComponent(0.97)
+                    .setFill();
                 bubble.fill();
-                NSColor::labelColor().colorWithAlphaComponent(0.25).setStroke();
+                NSColor::labelColor()
+                    .colorWithAlphaComponent(0.25)
+                    .setStroke();
                 bubble.setLineWidth(1.0);
                 bubble.stroke();
 
-                draw_text_left(&bar.title, x + pad, y + bh - pad - 13.0, 12.0, &NSColor::labelColor(), true);
+                draw_text_left(
+                    &bar.title,
+                    x + pad,
+                    y + bh - pad - 13.0,
+                    12.0,
+                    &NSColor::labelColor(),
+                    true,
+                );
                 for (k, (color, name, value)) in rows.iter().enumerate() {
                     let ry = y + bh - pad - 13.0 - 6.0 - line_h * (k as f64 + 1.0);
                     color.setFill();
@@ -1049,7 +1148,14 @@ fn draw_chart(bounds: NSRect) {
                         NSSize::new(8.0, 8.0),
                     ))
                     .fill();
-                    draw_text_left(name, x + pad + 14.0, ry, 11.0, &NSColor::secondaryLabelColor(), false);
+                    draw_text_left(
+                        name,
+                        x + pad + 14.0,
+                        ry,
+                        11.0,
+                        &NSColor::secondaryLabelColor(),
+                        false,
+                    );
                     draw_text_left(
                         &value.to_string(),
                         x + bw - pad - 20.0,
@@ -1069,7 +1175,9 @@ pub(crate) fn rgb(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
 }
 
 fn glasses_today() -> u32 {
-    APP.get().map(|a| a.config.lock().unwrap().glasses).unwrap_or(0)
+    APP.get()
+        .map(|a| a.config.lock().unwrap().glasses)
+        .unwrap_or(0)
 }
 
 /// The canonical droplet outline (also used for the menu bar icon, see
@@ -1244,7 +1352,10 @@ fn draw_header(bounds: NSRect) {
     if let Some(season) = season {
         crate::festive::draw_accessory(
             season,
-            NSRect::new(NSPoint::new(cx - half, bottom), NSSize::new(2.0 * half, top - bottom)),
+            NSRect::new(
+                NSPoint::new(cx - half, bottom),
+                NSSize::new(2.0 * half, top - bottom),
+            ),
         );
     }
     crate::festive::draw_cool(NSRect::new(
@@ -1472,8 +1583,20 @@ struct SettingsUi {
 fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) -> SettingsUi {
     let s = i18n::t();
     let (interval_minutes, autostart_on, sound_on, weekly_on, tray_style, show_in_dock) = {
-        let cfg = APP.get().expect("app state initialised").config.lock().unwrap();
-        (cfg.interval_secs as f64 / 60.0, config::is_autostart_installed(), cfg.sound, cfg.weekly_summary, cfg.tray_style.clone(), cfg.show_in_dock)
+        let cfg = APP
+            .get()
+            .expect("app state initialised")
+            .config
+            .lock()
+            .unwrap();
+        (
+            cfg.interval_secs as f64 / 60.0,
+            config::is_autostart_installed(),
+            cfg.sound,
+            cfg.weekly_summary,
+            cfg.tray_style.clone(),
+            cfg.show_in_dock,
+        )
     };
 
     // Sections stack upwards: Notifications, General, Frequency.
@@ -1484,7 +1607,12 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
     let interval_y = general_y + general_h + HEADING_H + SECTION_GAP;
 
     // ----- Frequency: how often reminders come -----
-    section_heading(mtm, page, s.settings_section_frequency, interval_y + INTERVAL_H);
+    section_heading(
+        mtm,
+        page,
+        s.settings_section_frequency,
+        interval_y + INTERVAL_H,
+    );
     let interval_card = card(mtm, MARGIN, interval_y, CARD_W, INTERVAL_H);
     let interval_box = interval_card.contentView().expect("box content view");
     let title_cy = INTERVAL_H - 14.0 - 10.0;
@@ -1495,10 +1623,8 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
     ));
     interval_box.addSubview(&title);
 
-    let interval_value = NSTextField::labelWithString(
-        &NSString::from_str(&minutes_text(interval_minutes)),
-        mtm,
-    );
+    let interval_value =
+        NSTextField::labelWithString(&NSString::from_str(&minutes_text(interval_minutes)), mtm);
     interval_value.setFrame(NSRect::new(
         NSPoint::new(CARD_W - PAD - 110.0, title_cy - 10.0),
         NSSize::new(110.0, 20.0),
@@ -1513,7 +1639,10 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
 
     let interval = NSSlider::initWithFrame(
         NSSlider::alloc(mtm),
-        NSRect::new(NSPoint::new(PAD, 14.0), NSSize::new(CARD_W - 2.0 * PAD, 24.0)),
+        NSRect::new(
+            NSPoint::new(PAD, 14.0),
+            NSSize::new(CARD_W - 2.0 * PAD, 24.0),
+        ),
     );
     interval.setMinValue(MIN_MINUTES);
     interval.setMaxValue(MAX_MINUTES);
@@ -1545,9 +1674,14 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
     let current = i18n::choice();
     for (row, entry) in entries.iter().enumerate() {
         match entry {
-            i18n::Entry::Separator => language.menu().expect("pop-up has a menu").addItem(&NSMenuItem::separatorItem(mtm)),
+            i18n::Entry::Separator => language
+                .menu()
+                .expect("pop-up has a menu")
+                .addItem(&NSMenuItem::separatorItem(mtm)),
             i18n::Entry::Auto => language.addItemWithTitle(&NSString::from_str(s.lang_auto)),
-            i18n::Entry::Language(code) => language.addItemWithTitle(&NSString::from_str(i18n::native_name(code))),
+            i18n::Entry::Language(code) => {
+                language.addItemWithTitle(&NSString::from_str(i18n::native_name(code)))
+            }
         }
         let selected = match entry {
             i18n::Entry::Auto => current == "auto",
@@ -1613,18 +1747,44 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
     place_right(&tray, CARD_W - PAD, 2.5 * ROW_H, popup_w);
     place_right(&dock, CARD_W - PAD, 1.5 * ROW_H, popup_w);
 
-    let autostart = switch_row(mtm, &box_, target, s.settings_autostart, 0.5 * ROW_H, autostart_on);
+    let autostart = switch_row(
+        mtm,
+        &box_,
+        target,
+        s.settings_autostart,
+        0.5 * ROW_H,
+        autostart_on,
+    );
     add_separator(mtm, &box_, ROW_H);
     add_separator(mtm, &box_, 2.0 * ROW_H);
     add_separator(mtm, &box_, 3.0 * ROW_H);
     page.addSubview(&general_card);
 
     // ----- Notifications: how a reminder is delivered -----
-    section_heading(mtm, page, s.settings_section_notifications, notif_card_y + notif_h);
+    section_heading(
+        mtm,
+        page,
+        s.settings_section_notifications,
+        notif_card_y + notif_h,
+    );
     let notif_card = card(mtm, MARGIN, notif_card_y, CARD_W, notif_h);
     let notif_box = notif_card.contentView().expect("box content view");
-    let sound = switch_row(mtm, &notif_box, target, s.settings_sound, 2.5 * ROW_H, sound_on);
-    let weekly = switch_row(mtm, &notif_box, target, s.settings_weekly, 1.5 * ROW_H, weekly_on);
+    let sound = switch_row(
+        mtm,
+        &notif_box,
+        target,
+        s.settings_sound,
+        2.5 * ROW_H,
+        sound_on,
+    );
+    let weekly = switch_row(
+        mtm,
+        &notif_box,
+        target,
+        s.settings_weekly,
+        1.5 * ROW_H,
+        weekly_on,
+    );
     // Test button; turns into a warning with a shortcut when macOS has
     // notifications switched off for the app (see `update_notification_row`).
     let test_label = row_label(mtm, s.settings_test);
@@ -1676,7 +1836,12 @@ struct RemindersUi {
 fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) -> RemindersUi {
     let s = i18n::t();
     let (goal, stop_at_goal, quiet) = {
-        let cfg = APP.get().expect("app state initialised").config.lock().unwrap();
+        let cfg = APP
+            .get()
+            .expect("app state initialised")
+            .config
+            .lock()
+            .unwrap();
         (cfg.goal, cfg.stop_at_goal, cfg.quiet_hours.clone())
     };
     let page_height = reminders_page_h(quiet.len());
@@ -1717,7 +1882,14 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
     goal_value.setTextColor(Some(&NSColor::controlAccentColor()));
     goal_box.addSubview(&goal_value);
 
-    let stop_goal = switch_row(mtm, &goal_box, target, s.settings_goal_stop, 0.5 * ROW_H, stop_at_goal);
+    let stop_goal = switch_row(
+        mtm,
+        &goal_box,
+        target,
+        s.settings_goal_stop,
+        0.5 * ROW_H,
+        stop_at_goal,
+    );
     add_separator(mtm, &goal_box, ROW_H);
     page.addSubview(&goal_card);
 
@@ -1738,7 +1910,15 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
     ));
     quiet_box.addSubview(&heading);
 
-    let add_button = symbol_button(mtm, target, "plus.circle.fill", "+", s.quiet_add, NSColor::controlAccentColor(), sel!(addSlot:));
+    let add_button = symbol_button(
+        mtm,
+        target,
+        "plus.circle.fill",
+        "+",
+        s.quiet_add,
+        NSColor::controlAccentColor(),
+        sel!(addSlot:),
+    );
     add_button.setEnabled(quiet.len() < config::MAX_QUIET_SLOTS);
     quiet_box.addSubview(&add_button);
     place_icon(&add_button, header_cy);
@@ -1781,7 +1961,15 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
         quiet_box.addSubview(&end);
         place_left(&end, start_right + 8.0 + 14.0 + 8.0, cy);
 
-        let remove = symbol_button(mtm, target, "minus.circle.fill", "−", s.quiet_remove, NSColor::systemRedColor(), sel!(removeSlot:));
+        let remove = symbol_button(
+            mtm,
+            target,
+            "minus.circle.fill",
+            "−",
+            s.quiet_remove,
+            NSColor::systemRedColor(),
+            sel!(removeSlot:),
+        );
         remove.setTag(i as isize);
         quiet_box.addSubview(&remove);
         place_icon(&remove, cy);
@@ -1817,13 +2005,25 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
 
     // ----- when to hold reminders back -----
     let (away_on, meetings_on) = {
-        let cfg = APP.get().expect("app state initialised").config.lock().unwrap();
+        let cfg = APP
+            .get()
+            .expect("app state initialised")
+            .config
+            .lock()
+            .unwrap();
         (cfg.skip_when_away, cfg.skip_in_meetings)
     };
     let skip_card = card(mtm, MARGIN, BOTTOM, CARD_W, SKIP_H);
     let skip_box = skip_card.contentView().expect("box content view");
     let skip_away = switch_row(mtm, &skip_box, target, s.skip_away, 1.5 * ROW_H, away_on);
-    let skip_meetings = switch_row(mtm, &skip_box, target, s.skip_meetings, 0.5 * ROW_H, meetings_on);
+    let skip_meetings = switch_row(
+        mtm,
+        &skip_box,
+        target,
+        s.skip_meetings,
+        0.5 * ROW_H,
+        meetings_on,
+    );
     add_separator(mtm, &skip_box, ROW_H);
     page.addSubview(&skip_card);
 
@@ -1849,12 +2049,16 @@ fn build_about_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) {
         NSPoint::new((WIDTH - icon_size) / 2.0, top),
         NSSize::new(icon_size, icon_size),
     );
-    let icon: Retained<DropView> = unsafe { msg_send![mtm.alloc::<DropView>(), initWithFrame: icon_frame] };
+    let icon: Retained<DropView> =
+        unsafe { msg_send![mtm.alloc::<DropView>(), initWithFrame: icon_frame] };
     page.addSubview(&icon);
 
     top -= 10.0 + 28.0;
     let name = NSTextField::labelWithString(&NSString::from_str("Water"), mtm);
-    name.setFrame(NSRect::new(NSPoint::new(0.0, top), NSSize::new(WIDTH, 28.0)));
+    name.setFrame(NSRect::new(
+        NSPoint::new(0.0, top),
+        NSSize::new(WIDTH, 28.0),
+    ));
     name.setAlignment(NSTextAlignment::Center);
     name.setFont(Some(&NSFont::systemFontOfSize_weight(22.0, unsafe {
         NSFontWeightSemibold
@@ -1877,16 +2081,22 @@ fn build_about_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) {
     let box_ = about_card.contentView().expect("box content view");
 
     // Row: label on the left, either a value or a button on the right.
-    let button_row = |title: &str, button: &str, action: objc2::runtime::Sel, cy: f64| -> Retained<NSButton> {
-        add_label(mtm, &box_, title, cy);
-        let b = unsafe {
-            NSButton::buttonWithTitle_target_action(&NSString::from_str(button), Some(target), Some(action), mtm)
+    let button_row =
+        |title: &str, button: &str, action: objc2::runtime::Sel, cy: f64| -> Retained<NSButton> {
+            add_label(mtm, &box_, title, cy);
+            let b = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(button),
+                    Some(target),
+                    Some(action),
+                    mtm,
+                )
+            };
+            b.setBezelStyle(NSBezelStyle::Automatic);
+            box_.addSubview(&b);
+            place_right(&b, CARD_W - PAD, cy, 0.0);
+            b
         };
-        b.setBezelStyle(NSBezelStyle::Automatic);
-        box_.addSubview(&b);
-        place_right(&b, CARD_W - PAD, cy, 0.0);
-        b
-    };
 
     add_label(mtm, &box_, s.about_version, 4.5 * ROW_H);
     let version = NSTextField::labelWithString(&NSString::from_str(env!("CARGO_PKG_VERSION")), mtm);
@@ -1898,18 +2108,41 @@ fn build_about_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) {
     version.setTextColor(Some(&NSColor::secondaryLabelColor()));
     box_.addSubview(&version);
 
-    button_row(s.about_updates, s.about_check, sel!(openReleases:), 3.5 * ROW_H);
-    button_row(s.about_support, s.about_issue, sel!(openIssues:), 2.5 * ROW_H);
-    let copy_button = button_row(s.about_diag, s.about_copy, sel!(copyDiagnostics:), 1.5 * ROW_H);
+    button_row(
+        s.about_updates,
+        s.about_check,
+        sel!(openReleases:),
+        3.5 * ROW_H,
+    );
+    button_row(
+        s.about_support,
+        s.about_issue,
+        sel!(openIssues:),
+        2.5 * ROW_H,
+    );
+    let copy_button = button_row(
+        s.about_diag,
+        s.about_copy,
+        sel!(copyDiagnostics:),
+        1.5 * ROW_H,
+    );
     COPY_BUTTON.with(|b| *b.borrow_mut() = Some(copy_button));
-    button_row(s.about_data, s.about_reveal, sel!(revealConfig:), 0.5 * ROW_H);
+    button_row(
+        s.about_data,
+        s.about_reveal,
+        sel!(revealConfig:),
+        0.5 * ROW_H,
+    );
     for k in 1..ABOUT_ROWS as usize {
         add_separator(mtm, &box_, k as f64 * ROW_H);
     }
     page.addSubview(&about_card);
 
     let legal = NSTextField::labelWithString(
-        &NSString::from_str(&format!("{} · github.com/mattiamalonni/water", s.about_license)),
+        &NSString::from_str(&format!(
+            "{} · github.com/mattiamalonni/water",
+            s.about_license
+        )),
         mtm,
     );
     legal.setFrame(NSRect::new(
@@ -1930,23 +2163,45 @@ fn open_url(url: &str) {
 /// history or any personal data.
 fn diagnostics_text() -> String {
     use objc2_foundation::NSProcessInfo;
-    let os = NSProcessInfo::processInfo().operatingSystemVersionString().to_string();
+    let os = NSProcessInfo::processInfo()
+        .operatingSystemVersionString()
+        .to_string();
     let cfg = APP.get().map(|a| a.config.lock().unwrap().clone());
     let mut lines = vec![
         format!("Water {}", env!("CARGO_PKG_VERSION")),
         format!("macOS {os} ({})", std::env::consts::ARCH),
-        format!("language: {} (UI {})", cfg.as_ref().map_or("?", |c| c.language.as_str()), i18n::choice()),
-        format!("notifications denied: {}", crate::notify::notifications_denied()),
+        format!(
+            "language: {} (UI {})",
+            cfg.as_ref().map_or("?", |c| c.language.as_str()),
+            i18n::choice()
+        ),
+        format!(
+            "notifications denied: {}",
+            crate::notify::notifications_denied()
+        ),
         format!("login item: {}", config::is_autostart_installed()),
     ];
     if let Some(c) = cfg {
-        lines.push(format!("interval: {} min, goal: {}", c.interval_secs / 60, c.goal));
+        lines.push(format!(
+            "interval: {} min, goal: {}",
+            c.interval_secs / 60,
+            c.goal
+        ));
         lines.push(format!(
             "quiet slots: {}, skip away: {}, skip meetings: {}, stop at goal: {}",
-            c.quiet_hours.len(), c.skip_when_away, c.skip_in_meetings, c.stop_at_goal
+            c.quiet_hours.len(),
+            c.skip_when_away,
+            c.skip_in_meetings,
+            c.stop_at_goal
         ));
-        lines.push(format!("dock: {}, tray: {}, weekly summary: {}", c.show_in_dock, c.tray_style, c.weekly_summary));
-        lines.push(format!("days with data: {}", crate::store::global().lock().unwrap().day_count()));
+        lines.push(format!(
+            "dock: {}, tray: {}, weekly summary: {}",
+            c.show_in_dock, c.tray_style, c.weekly_summary
+        ));
+        lines.push(format!(
+            "days with data: {}",
+            crate::store::global().lock().unwrap().day_count()
+        ));
     }
     lines.join("\n")
 }
@@ -1975,11 +2230,15 @@ fn symbol_button(
     tint: Retained<NSColor>,
     action: objc2::runtime::Sel,
 ) -> Retained<NSButton> {
-    let image =
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None);
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(symbol),
+        None,
+    );
     let button = unsafe {
         match &image {
-            Some(image) => NSButton::buttonWithImage_target_action(image, Some(target), Some(action), mtm),
+            Some(image) => {
+                NSButton::buttonWithImage_target_action(image, Some(target), Some(action), mtm)
+            }
             None => NSButton::buttonWithTitle_target_action(
                 &NSString::from_str(fallback),
                 Some(target),
@@ -2003,7 +2262,12 @@ fn place_icon(button: &NSButton, cy: f64) {
     ));
 }
 
-fn time_picker(mtm: MainThreadMarker, target: &AnyObject, minutes: u16, label: &str) -> Retained<NSDatePicker> {
+fn time_picker(
+    mtm: MainThreadMarker,
+    target: &AnyObject,
+    minutes: u16,
+    label: &str,
+) -> Retained<NSDatePicker> {
     let picker = NSDatePicker::initWithFrame(
         NSDatePicker::alloc(mtm),
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(80.0, 24.0)),
@@ -2112,8 +2376,10 @@ fn build_history_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) 
 
     // Previous / next period.
     let arrow = |symbol: &str, label: &str, action: objc2::runtime::Sel, x: f64| {
-        let image =
-            NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None);
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            None,
+        );
         let button = unsafe {
             match &image {
                 Some(image) => {
@@ -2134,7 +2400,12 @@ fn build_history_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) 
         button
     };
     arrow("chevron.left", s.hist_prev, sel!(historyPrev:), MARGIN);
-    let next = arrow("chevron.right", s.hist_next, sel!(historyNext:), WIDTH - MARGIN - 36.0);
+    let next = arrow(
+        "chevron.right",
+        s.hist_next,
+        sel!(historyNext:),
+        WIDTH - MARGIN - 36.0,
+    );
 
     let title = NSTextField::labelWithString(&NSString::from_str(""), mtm);
     title.setFrame(NSRect::new(
@@ -2223,9 +2494,10 @@ fn build_history_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) 
         if let Some(color) = &color {
             value.setTextColor(Some(color));
         }
-        value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(19.0, unsafe {
-            NSFontWeightSemibold
-        })));
+        value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+            19.0,
+            unsafe { NSFontWeightSemibold },
+        )));
         stats_box.addSubview(&value);
 
         let label = NSTextField::labelWithString(&NSString::from_str(caption), mtm);
@@ -2261,7 +2533,9 @@ fn build_history_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView) 
 
 /// Show the page matching the selected tab, resizing the window to fit it.
 fn apply_tab(animate: bool) {
-    let Some(window) = WINDOW.with(|w| w.borrow().clone()) else { return };
+    let Some(window) = WINDOW.with(|w| w.borrow().clone()) else {
+        return;
+    };
     let tab = FIELDS.with(|holder| {
         holder.borrow().as_ref().map(|fields| {
             let tab = fields.tab.selectedSegment();
@@ -2293,12 +2567,18 @@ fn refresh_history() {
     let (period, offset) = HIST.with(|h| h.get());
     let goal = app.config.lock().unwrap().goal;
     let days = crate::store::global().lock().unwrap().load();
-    let data = history::Data { drank: &days.drank, snoozed: &days.snoozed, dismissed: &days.dismissed };
+    let data = history::Data {
+        drank: &days.drank,
+        snoozed: &days.snoozed,
+        dismissed: &days.dismissed,
+    };
     let view = history::build(&data, period, offset, history::today(), goal, i18n::t());
 
     FIELDS.with(|holder| {
         if let Some(fields) = holder.borrow().as_ref() {
-            fields.period_title.setStringValue(&NSString::from_str(&view.title));
+            fields
+                .period_title
+                .setStringValue(&NSString::from_str(&view.title));
             fields.next.setEnabled(view.can_next);
             fields
                 .stat_drank
@@ -2323,16 +2603,24 @@ fn refresh_history() {
                 .map(|b| {
                     format!(
                         "{}: {} {}, {} {}, {} {}",
-                        b.title, b.drank, t.hist_drank, b.snoozed, t.hist_snoozed, b.dismissed, t.hist_dismissed
+                        b.title,
+                        b.drank,
+                        t.hist_drank,
+                        b.snoozed,
+                        t.hist_snoozed,
+                        b.dismissed,
+                        t.hist_dismissed
                     )
                 })
                 .collect();
-            fields.chart.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                "{} {}. {}",
-                t.tab_history,
-                view.title,
-                spoken.join("; ")
-            ))));
+            fields
+                .chart
+                .setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                    "{} {}. {}",
+                    t.tab_history,
+                    view.title,
+                    spoken.join("; ")
+                ))));
             fields.chart.setNeedsDisplay(true);
         }
     });
@@ -2396,10 +2684,7 @@ fn place_right(view: &NSView, right: f64, cy: f64, min_width: f64) -> f64 {
 /// Like `place_right`, anchored on the left edge. Returns the right edge.
 fn place_left(view: &NSView, left: f64, cy: f64) -> f64 {
     let fit = view.fittingSize();
-    view.setFrame(NSRect::new(
-        NSPoint::new(left, cy - fit.height / 2.0),
-        fit,
-    ));
+    view.setFrame(NSRect::new(NSPoint::new(left, cy - fit.height / 2.0), fit));
     left + fit.width
 }
 
@@ -2438,7 +2723,9 @@ fn caption(glasses: u32) -> String {
 
 /// "🔥 7 day streak", or nothing while there is no streak.
 fn streak_text() -> String {
-    let Some(app) = APP.get() else { return String::new() };
+    let Some(app) = APP.get() else {
+        return String::new();
+    };
     let goal = app.config.lock().unwrap().goal;
     let stored = crate::store::global().lock().unwrap().load();
     let days = history::streak(&stored.drank, &stored.goals, goal, history::today());
@@ -2462,7 +2749,10 @@ fn minutes_text(minutes: f64) -> String {
 pub fn refresh() {
     update_notification_row();
     // Put the "Copy" title back a moment after it said "Copied".
-    if COPIED_AT.with(|c| c.get()).is_some_and(|t| t.elapsed().as_millis() > 1500) {
+    if COPIED_AT
+        .with(|c| c.get())
+        .is_some_and(|t| t.elapsed().as_millis() > 1500)
+    {
         COPIED_AT.with(|c| c.set(None));
         COPY_BUTTON.with(|b| {
             if let Some(button) = b.borrow().as_ref() {
@@ -2476,7 +2766,9 @@ pub fn refresh() {
             fields
                 .count
                 .setStringValue(&NSString::from_str(&caption(glasses_today())));
-            fields.streak.setStringValue(&NSString::from_str(&streak_text()));
+            fields
+                .streak
+                .setStringValue(&NSString::from_str(&streak_text()));
             fields.header.setNeedsDisplay(true);
         }
     });
@@ -2489,12 +2781,24 @@ fn update_notification_row() {
     let denied = crate::notify::notifications_denied();
     FIELDS.with(|holder| {
         let holder = holder.borrow();
-        let Some(fields) = holder.as_ref() else { return };
+        let Some(fields) = holder.as_ref() else {
+            return;
+        };
         let s = i18n::t();
         let (label, title, action, color) = if denied {
-            (s.notif_off, s.notif_open, sel!(openNotificationSettings:), NSColor::systemOrangeColor())
+            (
+                s.notif_off,
+                s.notif_open,
+                sel!(openNotificationSettings:),
+                NSColor::systemOrangeColor(),
+            )
         } else {
-            (s.settings_test, s.settings_test_action, sel!(testNotification:), NSColor::labelColor())
+            (
+                s.settings_test,
+                s.settings_test_action,
+                sel!(testNotification:),
+                NSColor::labelColor(),
+            )
         };
         fields.test_label.setStringValue(&NSString::from_str(label));
         fields.test_label.setTextColor(Some(&color));
@@ -2542,7 +2846,8 @@ fn start_festive_timer() {
                 stop_festive_timer();
             }
         });
-        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, true, &tick) };
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, true, &tick) };
         *t.borrow_mut() = Some(timer);
     });
 }
@@ -2564,7 +2869,8 @@ pub fn hide() {
 }
 
 fn show_in_dock() -> bool {
-    APP.get().is_some_and(|a| a.config.lock().unwrap().show_in_dock)
+    APP.get()
+        .is_some_and(|a| a.config.lock().unwrap().show_in_dock)
 }
 
 /// Dock icon: always when the user asked for it, otherwise only while the
@@ -2721,9 +3027,15 @@ fn apply_language() {
 /// removed, then animate the window to the new height. The rest of the window
 /// stays untouched, so nothing flashes.
 fn rebuild_reminders() {
-    let Some(window) = WINDOW.with(|w| w.borrow().clone()) else { return };
-    let Some(controller) = CONTROLLER.with(|c| c.borrow().clone()) else { return };
-    let Some(content) = window.contentView() else { return };
+    let Some(window) = WINDOW.with(|w| w.borrow().clone()) else {
+        return;
+    };
+    let Some(controller) = CONTROLLER.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    let Some(content) = window.contentView() else {
+        return;
+    };
     let mtm = MainThreadMarker::new().expect("settings run on the main thread");
     let target: &AnyObject = <SettingsController as AsRef<AnyObject>>::as_ref(&*controller);
 
