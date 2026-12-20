@@ -12,18 +12,15 @@
 //! time (`christmas`, `newyear`, `valentine`, `stpatrick`, `waterday`, `easter`,
 //! `halloween`; `1` = Christmas, `0` = none).
 
+pub use crate::season::{
+    COOL_SECONDS, Season, cool_time, flurry, flurry_level, is_season, jelly_scale, reduced_motion,
+    rnd, season, secret_click,
+};
 use crate::settings::rgb;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSBezierPath, NSGraphicsContext};
 use objc2_foundation::{NSAffineTransform, NSPoint, NSRect, NSSize};
-pub use crate::season::{
-    cool_time, flurry, flurry_level, is_season, jelly_scale, reduced_motion, rnd, season, secret_click, Season,
-    COOL_SECONDS,
-};
-use std::{
-    cell::Cell,
-    time::Instant,
-};
+use std::{cell::Cell, time::Instant};
 
 /// Anything in the banner that needs redrawing many times a second.
 pub fn animating() -> bool {
@@ -46,7 +43,10 @@ pub fn draw_cool(drop: NSRect) {
         let vx = (rnd(i, 2) - 0.5) * 1.1 * w;
         let vy = (0.9 + rnd(i, 3) * 0.7) * h;
         let g = 2.0 * 1.25 * h;
-        let (x, y) = (cx + vx * local, tip - 0.05 * h + vy * local - 0.5 * g * local * local);
+        let (x, y) = (
+            cx + vx * local,
+            tip - 0.05 * h + vy * local - 0.5 * g * local * local,
+        );
         let r = 1.4 + 1.8 * rnd(i, 4);
         rgb(1.0, 1.0, 1.0, 0.75 * fade_in * fade_out).setFill();
         oval(x, y, r, r * 1.25).fill();
@@ -150,7 +150,12 @@ fn shamrock() -> Retained<NSBezierPath> {
         placed(&leaf, 0.27 * c, 0.27 * s + 0.1, angle - 90.0, 0.62, 0.62);
         clover.appendBezierPath(&leaf);
     }
-    clover.appendBezierPath(&polygon(&[(-0.03, -0.1), (0.03, -0.1), (0.05, -0.5), (-0.02, -0.5)]));
+    clover.appendBezierPath(&polygon(&[
+        (-0.03, -0.1),
+        (0.03, -0.1),
+        (0.05, -0.5),
+        (-0.02, -0.5),
+    ]));
     clover
 }
 
@@ -161,7 +166,11 @@ fn bat(flap: f64) -> Retained<NSBezierPath> {
         let p = NSBezierPath::bezierPath();
         let pt = |x: f64, y: f64| NSPoint::new(sign * x, y);
         p.moveToPoint(pt(0.08, 0.08));
-        p.curveToPoint_controlPoint1_controlPoint2(pt(0.72, 0.06 * f), pt(0.3, 0.34 * f), pt(0.5, 0.3 * f));
+        p.curveToPoint_controlPoint1_controlPoint2(
+            pt(0.72, 0.06 * f),
+            pt(0.3, 0.34 * f),
+            pt(0.5, 0.3 * f),
+        );
         p.curveToPoint_controlPoint1_controlPoint2(pt(0.5, -0.06), pt(0.62, 0.02), pt(0.58, -0.06));
         p.curveToPoint_controlPoint1_controlPoint2(pt(0.3, -0.2), pt(0.44, -0.14), pt(0.34, -0.12));
         p.curveToPoint_controlPoint1_controlPoint2(pt(0.08, -0.1), pt(0.2, -0.12), pt(0.12, -0.1));
@@ -208,13 +217,41 @@ struct Weather {
 
 fn weather(season: Season) -> Weather {
     match season {
-        Season::Christmas => Weather { count: 54, flow: Flow::Down, speed: 10.0 },
-        Season::NewYear => Weather { count: 46, flow: Flow::Down, speed: 28.0 },
-        Season::Valentine => Weather { count: 16, flow: Flow::Up, speed: 18.0 },
-        Season::StPatrick => Weather { count: 20, flow: Flow::Down, speed: 16.0 },
-        Season::WaterDay => Weather { count: 26, flow: Flow::Up, speed: 14.0 },
-        Season::Easter => Weather { count: 14, flow: Flow::Down, speed: 14.0 },
-        Season::Halloween => Weather { count: 6, flow: Flow::Across, speed: 30.0 },
+        Season::Christmas => Weather {
+            count: 54,
+            flow: Flow::Down,
+            speed: 10.0,
+        },
+        Season::NewYear => Weather {
+            count: 46,
+            flow: Flow::Down,
+            speed: 28.0,
+        },
+        Season::Valentine => Weather {
+            count: 16,
+            flow: Flow::Up,
+            speed: 18.0,
+        },
+        Season::StPatrick => Weather {
+            count: 20,
+            flow: Flow::Down,
+            speed: 16.0,
+        },
+        Season::WaterDay => Weather {
+            count: 26,
+            flow: Flow::Up,
+            speed: 14.0,
+        },
+        Season::Easter => Weather {
+            count: 14,
+            flow: Flow::Down,
+            speed: 14.0,
+        },
+        Season::Halloween => Weather {
+            count: 6,
+            flow: Flow::Across,
+            speed: 30.0,
+        },
     }
 }
 
@@ -280,13 +317,27 @@ pub fn draw_weather(season: Season, bounds: NSRect, animate: bool) {
                 let (r, g, b) = CONFETTI[(i % 5) as usize];
                 let piece = polygon(&[(-0.5, -0.25), (0.5, -0.25), (0.5, 0.25), (-0.5, 0.25)]);
                 // Tumbling: the rectangle's height pulses as it turns.
-                placed(&piece, x, y, spin, 5.5 * size, (0.4 + 0.6 * (spin.to_radians().sin().abs())) * 5.0 * size);
+                placed(
+                    &piece,
+                    x,
+                    y,
+                    spin,
+                    5.5 * size,
+                    (0.4 + 0.6 * (spin.to_radians().sin().abs())) * 5.0 * size,
+                );
                 rgb(r, g, b, alpha).setFill();
                 piece.fill();
             }
             Season::Valentine => {
                 let piece = heart();
-                placed(&piece, x, y, (phase * 0.8 + i as f64).sin() * 18.0, 8.0 + 8.0 * size, 8.0 + 8.0 * size);
+                placed(
+                    &piece,
+                    x,
+                    y,
+                    (phase * 0.8 + i as f64).sin() * 18.0,
+                    8.0 + 8.0 * size,
+                    8.0 + 8.0 * size,
+                );
                 rgb(1.0, 0.45 + 0.3 * rnd(i, 8), 0.6, alpha).setFill();
                 piece.fill();
             }
@@ -309,7 +360,14 @@ pub fn draw_weather(season: Season, bounds: NSRect, animate: bool) {
             }
             Season::Easter => {
                 let egg = oval(0.0, 0.0, 0.38, 0.5);
-                placed(&egg, x, y, (phase * 0.9 + i as f64).sin() * 25.0, 14.0 + 6.0 * size, 14.0 + 6.0 * size);
+                placed(
+                    &egg,
+                    x,
+                    y,
+                    (phase * 0.9 + i as f64).sin() * 25.0,
+                    14.0 + 6.0 * size,
+                    14.0 + 6.0 * size,
+                );
                 let (r, g, b) = PASTELS[(i % 5) as usize];
                 rgb(r, g, b, 0.95).setFill();
                 egg.fill();
@@ -317,7 +375,14 @@ pub fn draw_weather(season: Season, bounds: NSRect, animate: bool) {
                 NSGraphicsContext::saveGraphicsState_class();
                 egg.addClip();
                 let band = polygon(&[(-1.0, -0.08), (1.0, -0.08), (1.0, 0.08), (-1.0, 0.08)]);
-                placed(&band, x, y, (phase * 0.9 + i as f64).sin() * 25.0, 14.0 + 6.0 * size, 14.0 + 6.0 * size);
+                placed(
+                    &band,
+                    x,
+                    y,
+                    (phase * 0.9 + i as f64).sin() * 25.0,
+                    14.0 + 6.0 * size,
+                    14.0 + 6.0 * size,
+                );
                 rgb(1.0, 1.0, 1.0, 0.7).setFill();
                 band.fill();
                 NSGraphicsContext::restoreGraphicsState_class();
@@ -325,7 +390,14 @@ pub fn draw_weather(season: Season, bounds: NSRect, animate: bool) {
             Season::Halloween => {
                 let flap = 0.5 + 0.5 * (phase * 9.0 + i as f64 * 1.7).sin();
                 let piece = bat(flap);
-                placed(&piece, x, y, (phase * 1.5 + i as f64).sin() * 10.0, 13.0 + 8.0 * size, 13.0 + 8.0 * size);
+                placed(
+                    &piece,
+                    x,
+                    y,
+                    (phase * 1.5 + i as f64).sin() * 10.0,
+                    13.0 + 8.0 * size,
+                    13.0 + 8.0 * size,
+                );
                 rgb(0.07, 0.04, 0.16, 0.8).setFill();
                 piece.fill();
             }
@@ -343,7 +415,10 @@ pub fn draw_accessory(season: Season, drop: NSRect) {
     match season {
         Season::Christmas => {
             let brim = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                NSRect::new(NSPoint::new(-0.19 * w, -0.045 * h), NSSize::new(0.38 * w, 0.09 * h)),
+                NSRect::new(
+                    NSPoint::new(-0.19 * w, -0.045 * h),
+                    NSSize::new(0.38 * w, 0.09 * h),
+                ),
                 0.045 * h,
                 0.045 * h,
             );
@@ -376,7 +451,12 @@ pub fn draw_accessory(season: Season, drop: NSRect) {
         Season::NewYear => {
             // A gold party cone with a pink band and a star on top.
             let cone = polygon(&[(-0.16 * w, 0.0), (0.16 * w, 0.0), (0.04 * w, 0.40 * h)]);
-            let band = polygon(&[(-0.16 * w, 0.0), (0.16 * w, 0.0), (0.145 * w, 0.06 * h), (-0.145 * w, 0.06 * h)]);
+            let band = polygon(&[
+                (-0.16 * w, 0.0),
+                (0.16 * w, 0.0),
+                (0.145 * w, 0.06 * h),
+                (-0.145 * w, 0.06 * h),
+            ]);
             let star = sparkle();
             placed(&cone, ax, ay - 0.02 * h, 12.0, 1.0, 1.0);
             placed(&band, ax, ay - 0.02 * h, 12.0, 1.0, 1.0);
@@ -398,21 +478,56 @@ pub fn draw_accessory(season: Season, drop: NSRect) {
         Season::Valentine => {
             // A heart pin on the upper left of the drop, and a smaller one.
             let big = heart();
-            placed(&big, drop.origin.x + 0.36 * w, drop.origin.y + 0.62 * h, 14.0, 0.2 * w, 0.2 * w);
+            placed(
+                &big,
+                drop.origin.x + 0.36 * w,
+                drop.origin.y + 0.62 * h,
+                14.0,
+                0.2 * w,
+                0.2 * w,
+            );
             rgb(0.92, 0.18, 0.36, 1.0).setFill();
             big.fill();
             let small = heart();
-            placed(&small, drop.origin.x + 0.50 * w, drop.origin.y + 0.50 * h, -12.0, 0.11 * w, 0.11 * w);
+            placed(
+                &small,
+                drop.origin.x + 0.50 * w,
+                drop.origin.y + 0.50 * h,
+                -12.0,
+                0.11 * w,
+                0.11 * w,
+            );
             rgb(1.0, 0.55, 0.7, 1.0).setFill();
             small.fill();
             rgb(1.0, 1.0, 1.0, 0.6).setFill();
-            oval(drop.origin.x + 0.325 * w, drop.origin.y + 0.655 * h, 0.018 * w, 0.018 * w).fill();
+            oval(
+                drop.origin.x + 0.325 * w,
+                drop.origin.y + 0.655 * h,
+                0.018 * w,
+                0.018 * w,
+            )
+            .fill();
         }
         Season::StPatrick => {
             // A leprechaun's green top hat with a gold buckle.
-            let crown = polygon(&[(-0.13 * w, 0.0), (0.13 * w, 0.0), (0.115 * w, 0.26 * h), (-0.115 * w, 0.26 * h)]);
-            let band = polygon(&[(-0.131 * w, 0.0), (0.131 * w, 0.0), (0.127 * w, 0.06 * h), (-0.127 * w, 0.06 * h)]);
-            let buckle = polygon(&[(-0.04 * w, 0.005 * h), (0.04 * w, 0.005 * h), (0.04 * w, 0.055 * h), (-0.04 * w, 0.055 * h)]);
+            let crown = polygon(&[
+                (-0.13 * w, 0.0),
+                (0.13 * w, 0.0),
+                (0.115 * w, 0.26 * h),
+                (-0.115 * w, 0.26 * h),
+            ]);
+            let band = polygon(&[
+                (-0.131 * w, 0.0),
+                (0.131 * w, 0.0),
+                (0.127 * w, 0.06 * h),
+                (-0.127 * w, 0.06 * h),
+            ]);
+            let buckle = polygon(&[
+                (-0.04 * w, 0.005 * h),
+                (0.04 * w, 0.005 * h),
+                (0.04 * w, 0.055 * h),
+                (-0.04 * w, 0.055 * h),
+            ]);
             let brim = oval(0.0, 0.0, 0.22 * w, 0.045 * h);
             for path in [&crown, &band, &buckle, &brim] {
                 placed(path, ax, ay - 0.01 * h, -8.0, 1.0, 1.0);
@@ -429,10 +544,25 @@ pub fn draw_accessory(season: Season, drop: NSRect) {
         Season::WaterDay => {
             // Sparkles around the drop, twinkling.
             let t = PHASE.with(|p| p.get());
-            for (k, (fx, fy, size)) in [(-0.10, 0.80, 0.09), (1.08, 0.58, 0.11), (0.92, 1.00, 0.07), (0.05, 0.28, 0.06)].iter().enumerate() {
+            for (k, (fx, fy, size)) in [
+                (-0.10, 0.80, 0.09),
+                (1.08, 0.58, 0.11),
+                (0.92, 1.00, 0.07),
+                (0.05, 0.28, 0.06),
+            ]
+            .iter()
+            .enumerate()
+            {
                 let twinkle = 0.55 + 0.45 * (t * 3.0 + k as f64 * 1.7).sin();
                 let star = sparkle();
-                placed(&star, drop.origin.x + fx * w, drop.origin.y + fy * h, 0.0, size * w * twinkle.max(0.3), size * w * twinkle.max(0.3));
+                placed(
+                    &star,
+                    drop.origin.x + fx * w,
+                    drop.origin.y + fy * h,
+                    0.0,
+                    size * w * twinkle.max(0.3),
+                    size * w * twinkle.max(0.3),
+                );
                 rgb(1.0, 1.0, 1.0, 0.5 + 0.5 * twinkle).setFill();
                 star.fill();
             }
@@ -468,8 +598,18 @@ pub fn draw_accessory(season: Season, drop: NSRect) {
                 NSPoint::new(0.14 * w, 0.12 * h),
             );
             cone.closePath();
-            let band = polygon(&[(-0.152 * w, 0.0), (0.152 * w, 0.0), (0.138 * w, 0.065 * h), (-0.14 * w, 0.065 * h)]);
-            let buckle = polygon(&[(-0.035 * w, 0.01 * h), (0.035 * w, 0.01 * h), (0.035 * w, 0.055 * h), (-0.035 * w, 0.055 * h)]);
+            let band = polygon(&[
+                (-0.152 * w, 0.0),
+                (0.152 * w, 0.0),
+                (0.138 * w, 0.065 * h),
+                (-0.14 * w, 0.065 * h),
+            ]);
+            let buckle = polygon(&[
+                (-0.035 * w, 0.01 * h),
+                (0.035 * w, 0.01 * h),
+                (0.035 * w, 0.055 * h),
+                (-0.035 * w, 0.055 * h),
+            ]);
             let brim = oval(0.0, 0.0, 0.23 * w, 0.045 * h);
             for path in [&cone, &band, &buckle, &brim] {
                 placed(path, ax, ay - 0.01 * h, -8.0, 1.0, 1.0);

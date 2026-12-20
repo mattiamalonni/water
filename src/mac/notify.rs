@@ -6,7 +6,9 @@
 use crate::i18n;
 use block2::RcBlock;
 use objc2::{
-    define_class, rc::Retained, runtime::{Bool, ProtocolObject}, MainThreadMarker, MainThreadOnly,
+    MainThreadMarker, MainThreadOnly, define_class,
+    rc::Retained,
+    runtime::{Bool, ProtocolObject},
 };
 use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
 use objc2_user_notifications::{
@@ -33,14 +35,17 @@ pub fn refresh_status() {
     if !has_bundle() {
         return;
     }
-    let status = RcBlock::new(|settings: std::ptr::NonNull<objc2_user_notifications::UNNotificationSettings>| {
-        let denied = unsafe { settings.as_ref() }.authorizationStatus()
-            == objc2_user_notifications::UNAuthorizationStatus::Denied;
-        if DENIED.swap(denied, std::sync::atomic::Ordering::Relaxed) != denied {
-            crate::refresh_tray();
-        }
-    });
-    UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&status);
+    let status = RcBlock::new(
+        |settings: std::ptr::NonNull<objc2_user_notifications::UNNotificationSettings>| {
+            let denied = unsafe { settings.as_ref() }.authorizationStatus()
+                == objc2_user_notifications::UNAuthorizationStatus::Denied;
+            if DENIED.swap(denied, std::sync::atomic::Ordering::Relaxed) != denied {
+                crate::refresh_tray();
+            }
+        },
+    );
+    UNUserNotificationCenter::currentNotificationCenter()
+        .getNotificationSettingsWithCompletionHandler(&status);
 }
 
 const REMINDER_CATEGORY: &str = "WATER_REMINDER";
@@ -82,10 +87,7 @@ define_class!(
             response: &UNNotificationResponse,
             handler: &block2::DynBlock<dyn Fn()>,
         ) {
-            crate::debug_log(&format!(
-                "banner response: {}",
-                response.actionIdentifier()
-            ));
+            crate::debug_log(&format!("banner response: {}", response.actionIdentifier()));
             match response.actionIdentifier().to_string().as_str() {
                 "drink" => crate::menu_action("drink"),
                 "snooze" => crate::menu_action("snooze"),
@@ -184,7 +186,9 @@ pub fn weekly_summary(body: &str, sound: bool) {
 }
 
 fn show(title: &str, body: &str, sound: bool, with_actions: bool) {
-    crate::debug_log(&format!("notification: [{title}] {body} (actions={with_actions})"));
+    crate::debug_log(&format!(
+        "notification: [{title}] {body} (actions={with_actions})"
+    ));
     if !has_bundle() {
         fallback(body);
         return;
@@ -226,7 +230,10 @@ fn show(title: &str, body: &str, sound: bool, with_actions: bool) {
 }
 
 fn fallback(body: &str) {
-    let escaped = body.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
+    let escaped = body
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', " ");
     let script = format!("display notification \"{escaped}\" with title \"Water\"");
     let _ = Command::new("osascript").args(["-e", &script]).spawn();
 }

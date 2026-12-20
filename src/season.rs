@@ -211,7 +211,9 @@ pub fn reduced_motion() -> bool {
 /// The user asked the system for less motion (animations off in Settings).
 #[cfg(windows)]
 pub fn reduced_motion() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
     let mut enabled = windows::core::BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(
@@ -295,4 +297,3 @@ mod tests {
         assert_eq!(on(2026, 4, 7), None);
     }
 }
-

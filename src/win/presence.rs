@@ -6,7 +6,7 @@ use windows::Win32::{
     System::SystemInformation::GetTickCount,
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
-use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 /// No keyboard or mouse input for this long counts as away.
 const AWAY_IDLE_SECS: u64 = 10 * 60;
@@ -36,7 +36,8 @@ fn idle_seconds() -> u64 {
 /// The camera is on (a call). Windows keeps, per app, when the camera was last
 /// switched on and off; "on" is later than "off".
 pub fn in_meeting() -> bool {
-    const WEBCAM: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam";
+    const WEBCAM: &str =
+        r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam";
     let root = RegKey::predef(HKEY_CURRENT_USER);
     let in_use = |key: &RegKey| -> bool {
         let start: u64 = key.get_value("LastUsedTimeStart").unwrap_or(0);
@@ -44,7 +45,9 @@ pub fn in_meeting() -> bool {
         start > 0 && start > stop
     };
     for path in [WEBCAM.to_string(), format!(r"{WEBCAM}\NonPackaged")] {
-        let Ok(parent) = root.open_subkey(&path) else { continue };
+        let Ok(parent) = root.open_subkey(&path) else {
+            continue;
+        };
         for name in parent.enum_keys().flatten() {
             if let Ok(app) = parent.open_subkey(&name) {
                 if in_use(&app) {

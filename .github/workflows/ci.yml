@@ -10,6 +10,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check formatting
+        run: cargo fmt --check
       - name: Unit tests
         run: cargo test --release
       - name: Build, package (unsigned)

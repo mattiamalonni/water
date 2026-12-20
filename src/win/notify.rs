@@ -3,7 +3,7 @@
 
 use crate::i18n;
 use tauri_winrt_notification::{Duration, Sound, Toast, ToastDismissalReason};
-use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 /// Identity the toasts are shown under (the name in the corner of each toast).
 /// Registered for the current user in `init`, no installer needed.
@@ -49,7 +49,9 @@ pub fn weekly_summary(body: &str, sound: bool) {
 }
 
 fn show(title: &str, body: &str, sound: bool, with_actions: bool) {
-    crate::debug_log(&format!("notification: [{title}] {body} (actions={with_actions})"));
+    crate::debug_log(&format!(
+        "notification: [{title}] {body} (actions={with_actions})"
+    ));
     let s = i18n::t();
     let mut toast = Toast::new(APP_ID)
         .title(title)
@@ -64,7 +66,12 @@ fn show(title: &str, body: &str, sound: bool, with_actions: bool) {
             // A click on the toast itself (not a button) is an answer too:
             // the reminder was seen and left alone.
             .on_activated(|action| {
-                crate::menu_action(action.as_deref().filter(|a| !a.is_empty()).unwrap_or("dismiss"));
+                crate::menu_action(
+                    action
+                        .as_deref()
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or("dismiss"),
+                );
                 Ok(())
             })
             // Swiped away or timed out. (Hidden by the app is our own

@@ -1,13 +1,16 @@
 //! The settings banner (and the droplet on the About page), drawn in software
 //! and handed to the UI as a BMP: a gradient, soft waves, the droplet filled to
 //! today's progress, and, on special days, the season's weather and costume.
-//! The shapes mirror the Mac version in `src/festive.rs`.
+//! The shapes mirror the Mac version in `src/mac/festive.rs`.
 //!
 //! Coordinates are in device-independent pixels with y pointing down; the
 //! picture is rendered at `S` pixels per unit. "Up" coordinates (`place`) follow
 //! the Mac drawing code, where y grows upwards, so the two can be compared.
 
-use crate::{icon, season::{self, rnd, Season}};
+use crate::{
+    icon,
+    season::{self, Season, rnd},
+};
 use std::{cell::Cell, time::Instant};
 
 const S: f32 = 2.0;
@@ -23,7 +26,11 @@ fn rgb(r: f32, g: f32, b: f32) -> Rgb {
 }
 
 fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 /// Is the point inside the polygon (even-odd rule)?
@@ -48,7 +55,11 @@ struct Canvas {
 
 impl Canvas {
     fn new(w: usize, h: usize) -> Self {
-        Self { w, h, px: vec![[0.0; 3]; w * h] }
+        Self {
+            w,
+            h,
+            px: vec![[0.0; 3]; w * h],
+        }
     }
 
     fn blend(&mut self, x: usize, y: usize, color: Rgb, alpha: f32) {
@@ -71,14 +82,23 @@ impl Canvas {
             x1 = x1.max(x);
             y1 = y1.max(y);
         }
-        let (xa, xb) = (x0.floor().max(0.0) as usize, (x1.ceil() as usize + 1).min(self.w));
-        let (ya, yb) = (y0.floor().max(0.0) as usize, (y1.ceil() as usize + 1).min(self.h));
+        let (xa, xb) = (
+            x0.floor().max(0.0) as usize,
+            (x1.ceil() as usize + 1).min(self.w),
+        );
+        let (ya, yb) = (
+            y0.floor().max(0.0) as usize,
+            (y1.ceil() as usize + 1).min(self.h),
+        );
         for y in ya..yb {
             for x in xa..xb {
                 let mut hits = 0;
                 for sy in 0..3 {
                     for sx in 0..3 {
-                        let (px, py) = (x as f32 + (sx as f32 + 0.5) / 3.0, y as f32 + (sy as f32 + 0.5) / 3.0);
+                        let (px, py) = (
+                            x as f32 + (sx as f32 + 0.5) / 3.0,
+                            y as f32 + (sy as f32 + 0.5) / 3.0,
+                        );
                         if inside(poly, px, py) && clip.is_none_or(|c| inside(c, px, py)) {
                             hits += 1;
                         }
@@ -127,8 +147,14 @@ fn bezier(p0: P, c1: P, c2: P, p1: P) -> Vec<P> {
             let t = i as f32 / 12.0;
             let u = 1.0 - t;
             (
-                u * u * u * p0.0 + 3.0 * u * u * t * c1.0 + 3.0 * u * t * t * c2.0 + t * t * t * p1.0,
-                u * u * u * p0.1 + 3.0 * u * u * t * c1.1 + 3.0 * u * t * t * c2.1 + t * t * t * p1.1,
+                u * u * u * p0.0
+                    + 3.0 * u * u * t * c1.0
+                    + 3.0 * u * t * t * c2.0
+                    + t * t * t * p1.0,
+                u * u * u * p0.1
+                    + 3.0 * u * u * t * c1.1
+                    + 3.0 * u * t * t * c2.1
+                    + t * t * t * p1.1,
             )
         })
         .collect()
@@ -144,14 +170,24 @@ fn heart() -> Vec<P> {
         .map(|i| {
             let t = i as f32 / 48.0 * std::f32::consts::TAU;
             let x = 16.0 * t.sin().powi(3);
-            let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+            let y =
+                13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
             (x / 32.0 * 1.15, (y + 4.0) / 29.0)
         })
         .collect()
 }
 
 fn sparkle() -> Vec<P> {
-    vec![(0.0, 1.0), (0.2, 0.2), (1.0, 0.0), (0.2, -0.2), (0.0, -1.0), (-0.2, -0.2), (-1.0, 0.0), (-0.2, 0.2)]
+    vec![
+        (0.0, 1.0),
+        (0.2, 0.2),
+        (1.0, 0.0),
+        (0.2, -0.2),
+        (0.0, -1.0),
+        (-0.2, -0.2),
+        (-1.0, 0.0),
+        (-0.2, 0.2),
+    ]
 }
 
 // ---------- the picture ----------
@@ -167,7 +203,9 @@ fn advance(animate: bool) -> f64 {
         return 3.7;
     }
     let now = Instant::now();
-    let dt = LAST.with(|l| l.replace(Some(now))).map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
+    let dt = LAST
+        .with(|l| l.replace(Some(now)))
+        .map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
     PHASE.with(|p| {
         let next = p.get() + dt * (1.0 + 3.0 * season::flurry_level());
         p.set(next);
@@ -191,9 +229,13 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
     }
 
     // Soft waves along the bottom.
-    for (k, (amp, lift, alpha, ph)) in [(4.0f32, 15.0f32, 0.09f32, 0.0f32), (3.0, 10.0, 0.09, 2.0), (2.5, 6.0, 0.12, 4.0)]
-        .into_iter()
-        .enumerate()
+    for (k, (amp, lift, alpha, ph)) in [
+        (4.0f32, 15.0f32, 0.09f32, 0.0f32),
+        (3.0, 10.0, 0.09, 2.0),
+        (2.5, 6.0, 0.12, 4.0),
+    ]
+    .into_iter()
+    .enumerate()
     {
         for x in 0..c.w {
             let t = x as f32 / c.w as f32;
@@ -214,12 +256,22 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
     let (x0, y0) = (w / 2.0 - size / 2.0, 22.0);
     let outline: Vec<P> = icon::polygon()
         .iter()
-        .map(|&(ux, uy)| ((x0 + ux as f32 * size) * S, (y0 + (1.0 - uy as f32) * size) * S))
+        .map(|&(ux, uy)| {
+            (
+                (x0 + ux as f32 * size) * S,
+                (y0 + (1.0 - uy as f32) * size) * S,
+            )
+        })
         .collect();
     let center = ((x0 + size / 2.0) * S, (y0 + size * 0.55) * S);
     let inner: Vec<P> = outline
         .iter()
-        .map(|&(x, y)| (center.0 + (x - center.0) * 0.955, center.1 + (y - center.1) * 0.955))
+        .map(|&(x, y)| {
+            (
+                center.0 + (x - center.0) * 0.955,
+                center.1 + (y - center.1) * 0.955,
+            )
+        })
         .collect();
     let progress = (glasses as f32 / goal.max(1) as f32).clamp(0.0, 1.0);
     let level = (y0 + size - size * (0.02 + 0.8 * progress)) * S;
@@ -269,7 +321,10 @@ fn ring(c: &mut Canvas, outer: &[P], inner: &[P], alpha: f32) {
             let mut hits = 0;
             for sy in 0..2 {
                 for sx in 0..2 {
-                    let (px, py) = (x as f32 + 0.25 + 0.5 * sx as f32, y as f32 + 0.25 + 0.5 * sy as f32);
+                    let (px, py) = (
+                        x as f32 + 0.25 + 0.5 * sx as f32,
+                        y as f32 + 0.25 + 0.5 * sy as f32,
+                    );
                     if inside(outer, px, py) && !inside(inner, px, py) {
                         hits += 1;
                     }
@@ -330,8 +385,20 @@ fn weather_spec(season: Season) -> (u32, Flow, f64) {
     }
 }
 
-const CONFETTI: [Rgb; 5] = [[1.0, 0.30, 0.40], [1.0, 0.80, 0.20], [0.30, 0.80, 0.50], [0.30, 0.60, 1.0], [0.80, 0.40, 1.0]];
-const PASTELS: [Rgb; 5] = [[1.0, 0.78, 0.86], [0.78, 0.90, 1.0], [1.0, 0.95, 0.70], [0.80, 1.0, 0.85], [0.90, 0.82, 1.0]];
+const CONFETTI: [Rgb; 5] = [
+    [1.0, 0.30, 0.40],
+    [1.0, 0.80, 0.20],
+    [0.30, 0.80, 0.50],
+    [0.30, 0.60, 1.0],
+    [0.80, 0.40, 1.0],
+];
+const PASTELS: [Rgb; 5] = [
+    [1.0, 0.78, 0.86],
+    [0.78, 0.90, 1.0],
+    [1.0, 0.95, 0.70],
+    [0.80, 1.0, 0.85],
+    [0.90, 0.82, 1.0],
+];
 
 fn shamrock() -> Vec<Vec<P>> {
     let mut parts: Vec<Vec<P>> = (0..3)
@@ -343,7 +410,10 @@ fn shamrock() -> Vec<Vec<P>> {
             leaf.iter()
                 .map(|&(x, y)| {
                     let (x, y) = (x * 0.62, y * 0.62);
-                    (x * cos - y * sin + 0.27 * c, x * sin + y * cos + 0.27 * s + 0.1)
+                    (
+                        x * cos - y * sin + 0.27 * c,
+                        x * sin + y * cos + 0.27 * s + 0.1,
+                    )
                 })
                 .collect()
         })
@@ -362,8 +432,14 @@ fn weather(c: &mut Canvas, season: Season, w: f32, h: f32, phase: f64) {
         let travel = phase * speed + rnd(i, 4) * (h as f64 + 24.0);
         let sway = (phase * 0.7 + i as f64).sin() * 5.0;
         let (x, y) = match flow {
-            Flow::Down => (rnd(i, 1) * w as f64 + sway, -8.0 + travel % (h as f64 + 16.0)),
-            Flow::Up => (rnd(i, 1) * w as f64 + sway, h as f64 + 8.0 - travel % (h as f64 + 16.0)),
+            Flow::Down => (
+                rnd(i, 1) * w as f64 + sway,
+                -8.0 + travel % (h as f64 + 16.0),
+            ),
+            Flow::Up => (
+                rnd(i, 1) * w as f64 + sway,
+                h as f64 + 8.0 - travel % (h as f64 + 16.0),
+            ),
             Flow::Across => (
                 -30.0 + (phase * speed + rnd(i, 4) * (w as f64 + 60.0)) % (w as f64 + 60.0),
                 h as f64 * (0.15 + 0.75 * rnd(i, 1)) + (phase * 1.5 + i as f64).sin() * 8.0,
@@ -371,7 +447,8 @@ fn weather(c: &mut Canvas, season: Season, w: f32, h: f32, phase: f64) {
         };
         let (x, y) = (x as f32, y as f32);
         let size = size as f32;
-        let spin = (phase * (40.0 + 60.0 * rnd(i, 6)) * if rnd(i, 7) > 0.5 { 1.0 } else { -1.0 }) as f32;
+        let spin =
+            (phase * (40.0 + 60.0 * rnd(i, 6)) * if rnd(i, 7) > 0.5 { 1.0 } else { -1.0 }) as f32;
         let alpha = 0.55 + 0.35 * rnd(i, 5) as f32;
         let tilt = ((phase * 0.8 + i as f64).sin() * 18.0) as f32;
         match season {
@@ -382,16 +459,28 @@ fn weather(c: &mut Canvas, season: Season, w: f32, h: f32, phase: f64) {
             Season::NewYear => {
                 let piece = rect(-0.5, -0.25, 0.5, 0.25);
                 let height = (0.4 + 0.6 * spin.to_radians().sin().abs()) * 5.0 * size;
-                c.fill(&place(&piece, x, y, spin, 5.5 * size, height), CONFETTI[(i % 5) as usize], alpha);
+                c.fill(
+                    &place(&piece, x, y, spin, 5.5 * size, height),
+                    CONFETTI[(i % 5) as usize],
+                    alpha,
+                );
             }
             Season::Valentine => {
                 let s = 8.0 + 8.0 * size;
-                c.fill(&place(&heart(), x, y, tilt, s, s), rgb(1.0, 0.45 + 0.3 * rnd(i, 8) as f32, 0.6), alpha);
+                c.fill(
+                    &place(&heart(), x, y, tilt, s, s),
+                    rgb(1.0, 0.45 + 0.3 * rnd(i, 8) as f32, 0.6),
+                    alpha,
+                );
             }
             Season::StPatrick => {
                 let s = 8.0 + 7.0 * size;
                 for part in shamrock() {
-                    c.fill(&place(&part, x, y, spin * 0.6, s, s), rgb(0.25 + 0.2 * rnd(i, 8) as f32, 0.85, 0.45), alpha);
+                    c.fill(
+                        &place(&part, x, y, spin * 0.6, s, s),
+                        rgb(0.25 + 0.2 * rnd(i, 8) as f32, 0.85, 0.45),
+                        alpha,
+                    );
                 }
             }
             Season::WaterDay => {
@@ -400,7 +489,16 @@ fn weather(c: &mut Canvas, season: Season, w: f32, h: f32, phase: f64) {
                 let ring_outer = oval(x * S, y * S, r * S, r * S);
                 let ring_inner = oval(x * S, y * S, (r - 0.9) * S, (r - 0.9) * S);
                 ring(c, &ring_outer, &ring_inner, 0.55);
-                c.fill(&oval((x - r * 0.35) * S, (y - r * 0.35) * S, r * 0.2 * S, r * 0.2 * S), WHITE, 0.8);
+                c.fill(
+                    &oval(
+                        (x - r * 0.35) * S,
+                        (y - r * 0.35) * S,
+                        r * 0.2 * S,
+                        r * 0.2 * S,
+                    ),
+                    WHITE,
+                    0.8,
+                );
             }
             Season::Easter => {
                 let tilt = ((phase * 0.9 + i as f64).sin() * 25.0) as f32;
@@ -441,7 +539,13 @@ fn draw_bat(c: &mut Canvas, x: f32, y: f32, tilt: f32, s: f32, flap: f32) {
         .map(|&(px, py)| (sign * px, py))
         .collect()
     };
-    for part in [oval(0.0, 0.0, 0.1, 0.17), wing(1.0), wing(-1.0), vec![(-0.08, 0.12), (-0.05, 0.28), (0.0, 0.16)], vec![(0.08, 0.12), (0.05, 0.28), (0.0, 0.16)]] {
+    for part in [
+        oval(0.0, 0.0, 0.1, 0.17),
+        wing(1.0),
+        wing(-1.0),
+        vec![(-0.08, 0.12), (-0.05, 0.28), (0.0, 0.16)],
+        vec![(0.08, 0.12), (0.05, 0.28), (0.0, 0.16)],
+    ] {
         c.fill(&place(&part, x, y, tilt, s, s), ink, 0.8);
     }
 }
@@ -462,63 +566,237 @@ fn accessory(c: &mut Canvas, season: Season, x0: f32, y0: f32, size: f32, phase:
                 oval(0.0, 0.0, 0.19 * w, 0.045 * h)
             };
             let mut cap = vec![(-0.17 * w, 0.03 * h)];
-            cap.extend(bezier((-0.17 * w, 0.03 * h), (-0.15 * w, 0.20 * h), (0.08 * w, 0.33 * h), (0.30 * w, 0.25 * h)));
-            cap.extend(bezier((0.30 * w, 0.25 * h), (0.27 * w, 0.15 * h), (0.21 * w, 0.09 * h), (0.17 * w, 0.03 * h)));
-            fill(c, place(&cap, ax, ay, -9.0, 1.0, 1.0), rgb(0.86, 0.12, 0.17));
+            cap.extend(bezier(
+                (-0.17 * w, 0.03 * h),
+                (-0.15 * w, 0.20 * h),
+                (0.08 * w, 0.33 * h),
+                (0.30 * w, 0.25 * h),
+            ));
+            cap.extend(bezier(
+                (0.30 * w, 0.25 * h),
+                (0.27 * w, 0.15 * h),
+                (0.21 * w, 0.09 * h),
+                (0.17 * w, 0.03 * h),
+            ));
+            fill(
+                c,
+                place(&cap, ax, ay, -9.0, 1.0, 1.0),
+                rgb(0.86, 0.12, 0.17),
+            );
             fill(c, place(&brim, ax, ay, -9.0, 1.0, 1.0), WHITE);
-            fill(c, place(&oval(0.30 * w, 0.25 * h, 0.065 * w, 0.065 * w), ax, ay, -9.0, 1.0, 1.0), WHITE);
+            fill(
+                c,
+                place(
+                    &oval(0.30 * w, 0.25 * h, 0.065 * w, 0.065 * w),
+                    ax,
+                    ay,
+                    -9.0,
+                    1.0,
+                    1.0,
+                ),
+                WHITE,
+            );
         }
         Season::NewYear => {
             let cone = vec![(-0.16 * w, 0.0), (0.16 * w, 0.0), (0.04 * w, 0.40 * h)];
-            let band = vec![(-0.16 * w, 0.0), (0.16 * w, 0.0), (0.145 * w, 0.06 * h), (-0.145 * w, 0.06 * h)];
+            let band = vec![
+                (-0.16 * w, 0.0),
+                (0.16 * w, 0.0),
+                (0.145 * w, 0.06 * h),
+                (-0.145 * w, 0.06 * h),
+            ];
             let origin_y = down(0.80 * h - 0.02 * h);
-            fill(c, place(&cone, ax, origin_y, 12.0, 1.0, 1.0), rgb(1.0, 0.78, 0.18));
-            fill(c, place(&band, ax, origin_y, 12.0, 1.0, 1.0), rgb(1.0, 0.35, 0.55));
+            fill(
+                c,
+                place(&cone, ax, origin_y, 12.0, 1.0, 1.0),
+                rgb(1.0, 0.78, 0.18),
+            );
+            fill(
+                c,
+                place(&band, ax, origin_y, 12.0, 1.0, 1.0),
+                rgb(1.0, 0.35, 0.55),
+            );
             for (dx, dy) in [(-0.03, 0.12), (0.03, 0.2), (-0.01, 0.28)] {
-                fill(c, place(&oval(dx * w, dy * h, 0.018 * w, 0.018 * w), ax, origin_y, 12.0, 1.0, 1.0), rgb(0.3, 0.6, 1.0));
+                fill(
+                    c,
+                    place(
+                        &oval(dx * w, dy * h, 0.018 * w, 0.018 * w),
+                        ax,
+                        origin_y,
+                        12.0,
+                        1.0,
+                        1.0,
+                    ),
+                    rgb(0.3, 0.6, 1.0),
+                );
             }
-            fill(c, place(&sparkle(), ax + 0.06 * w, down(0.80 * h + 0.40 * h), 0.0, 0.10 * w, 0.10 * w), rgb(1.0, 0.95, 0.6));
+            fill(
+                c,
+                place(
+                    &sparkle(),
+                    ax + 0.06 * w,
+                    down(0.80 * h + 0.40 * h),
+                    0.0,
+                    0.10 * w,
+                    0.10 * w,
+                ),
+                rgb(1.0, 0.95, 0.6),
+            );
         }
         Season::Valentine => {
-            fill(c, place(&heart(), x0 + 0.36 * w, down(0.62 * h), 14.0, 0.2 * w, 0.2 * w), rgb(0.92, 0.18, 0.36));
-            fill(c, place(&heart(), x0 + 0.50 * w, down(0.50 * h), -12.0, 0.11 * w, 0.11 * w), rgb(1.0, 0.55, 0.7));
-            c.fill(&oval((x0 + 0.325 * w) * S, down(0.655 * h) * S, 0.018 * w * S, 0.018 * w * S), WHITE, 0.6);
+            fill(
+                c,
+                place(
+                    &heart(),
+                    x0 + 0.36 * w,
+                    down(0.62 * h),
+                    14.0,
+                    0.2 * w,
+                    0.2 * w,
+                ),
+                rgb(0.92, 0.18, 0.36),
+            );
+            fill(
+                c,
+                place(
+                    &heart(),
+                    x0 + 0.50 * w,
+                    down(0.50 * h),
+                    -12.0,
+                    0.11 * w,
+                    0.11 * w,
+                ),
+                rgb(1.0, 0.55, 0.7),
+            );
+            c.fill(
+                &oval(
+                    (x0 + 0.325 * w) * S,
+                    down(0.655 * h) * S,
+                    0.018 * w * S,
+                    0.018 * w * S,
+                ),
+                WHITE,
+                0.6,
+            );
         }
         Season::StPatrick => {
             let oy = down(0.80 * h - 0.01 * h);
-            let crown = vec![(-0.13 * w, 0.0), (0.13 * w, 0.0), (0.115 * w, 0.26 * h), (-0.115 * w, 0.26 * h)];
-            let band = vec![(-0.131 * w, 0.0), (0.131 * w, 0.0), (0.127 * w, 0.06 * h), (-0.127 * w, 0.06 * h)];
-            let buckle = vec![(-0.04 * w, 0.005 * h), (0.04 * w, 0.005 * h), (0.04 * w, 0.055 * h), (-0.04 * w, 0.055 * h)];
-            fill(c, place(&oval(0.0, 0.0, 0.22 * w, 0.045 * h), ax, oy, -8.0, 1.0, 1.0), rgb(0.08, 0.5, 0.25));
-            fill(c, place(&crown, ax, oy, -8.0, 1.0, 1.0), rgb(0.12, 0.62, 0.32));
-            fill(c, place(&band, ax, oy, -8.0, 1.0, 1.0), rgb(0.05, 0.12, 0.08));
-            fill(c, place(&buckle, ax, oy, -8.0, 1.0, 1.0), rgb(1.0, 0.8, 0.2));
+            let crown = vec![
+                (-0.13 * w, 0.0),
+                (0.13 * w, 0.0),
+                (0.115 * w, 0.26 * h),
+                (-0.115 * w, 0.26 * h),
+            ];
+            let band = vec![
+                (-0.131 * w, 0.0),
+                (0.131 * w, 0.0),
+                (0.127 * w, 0.06 * h),
+                (-0.127 * w, 0.06 * h),
+            ];
+            let buckle = vec![
+                (-0.04 * w, 0.005 * h),
+                (0.04 * w, 0.005 * h),
+                (0.04 * w, 0.055 * h),
+                (-0.04 * w, 0.055 * h),
+            ];
+            fill(
+                c,
+                place(&oval(0.0, 0.0, 0.22 * w, 0.045 * h), ax, oy, -8.0, 1.0, 1.0),
+                rgb(0.08, 0.5, 0.25),
+            );
+            fill(
+                c,
+                place(&crown, ax, oy, -8.0, 1.0, 1.0),
+                rgb(0.12, 0.62, 0.32),
+            );
+            fill(
+                c,
+                place(&band, ax, oy, -8.0, 1.0, 1.0),
+                rgb(0.05, 0.12, 0.08),
+            );
+            fill(
+                c,
+                place(&buckle, ax, oy, -8.0, 1.0, 1.0),
+                rgb(1.0, 0.8, 0.2),
+            );
         }
         Season::WaterDay => {
-            for (k, (fx, fy, sz)) in [(-0.10f32, 0.80f32, 0.09f32), (1.08, 0.58, 0.11), (0.92, 1.00, 0.07), (0.05, 0.28, 0.06)].iter().enumerate() {
+            for (k, (fx, fy, sz)) in [
+                (-0.10f32, 0.80f32, 0.09f32),
+                (1.08, 0.58, 0.11),
+                (0.92, 1.00, 0.07),
+                (0.05, 0.28, 0.06),
+            ]
+            .iter()
+            .enumerate()
+            {
                 let twinkle = 0.55 + 0.45 * (phase * 3.0 + k as f64 * 1.7).sin() as f32;
                 let r = sz * w * twinkle.max(0.3);
-                c.fill(&place(&sparkle(), x0 + fx * w, down(fy * h), 0.0, r, r), WHITE, 0.5 + 0.5 * twinkle);
+                c.fill(
+                    &place(&sparkle(), x0 + fx * w, down(fy * h), 0.0, r, r),
+                    WHITE,
+                    0.5 + 0.5 * twinkle,
+                );
             }
         }
         Season::Easter => {
             for (dx, tilt) in [(-0.13f32, 14.0f32), (0.11, -8.0)] {
                 let (ex, ey) = (ax + dx * w, down(0.80 * h + 0.17 * h));
-                fill(c, place(&oval(0.0, 0.0, 0.075 * w, 0.21 * h), ex, ey, tilt, 1.0, 1.0), rgb(0.97, 0.98, 1.0));
-                fill(c, place(&oval(0.0, 0.0, 0.035 * w, 0.15 * h), ex, ey, tilt, 1.0, 1.0), rgb(1.0, 0.7, 0.8));
+                fill(
+                    c,
+                    place(&oval(0.0, 0.0, 0.075 * w, 0.21 * h), ex, ey, tilt, 1.0, 1.0),
+                    rgb(0.97, 0.98, 1.0),
+                );
+                fill(
+                    c,
+                    place(&oval(0.0, 0.0, 0.035 * w, 0.15 * h), ex, ey, tilt, 1.0, 1.0),
+                    rgb(1.0, 0.7, 0.8),
+                );
             }
         }
         Season::Halloween => {
             let oy = down(0.80 * h - 0.01 * h);
             let mut cone = vec![(-0.15 * w, 0.0)];
-            cone.extend(bezier((-0.15 * w, 0.0), (-0.10 * w, 0.18 * h), (0.0, 0.32 * h), (0.14 * w, 0.40 * h)));
-            cone.extend(bezier((0.14 * w, 0.40 * h), (0.10 * w, 0.30 * h), (0.14 * w, 0.12 * h), (0.15 * w, 0.0)));
-            let band = vec![(-0.152 * w, 0.0), (0.152 * w, 0.0), (0.138 * w, 0.065 * h), (-0.14 * w, 0.065 * h)];
-            let buckle = vec![(-0.035 * w, 0.01 * h), (0.035 * w, 0.01 * h), (0.035 * w, 0.055 * h), (-0.035 * w, 0.055 * h)];
-            fill(c, place(&oval(0.0, 0.0, 0.23 * w, 0.045 * h), ax, oy, -8.0, 1.0, 1.0), rgb(0.14, 0.07, 0.22));
-            fill(c, place(&cone, ax, oy, -8.0, 1.0, 1.0), rgb(0.14, 0.07, 0.22));
+            cone.extend(bezier(
+                (-0.15 * w, 0.0),
+                (-0.10 * w, 0.18 * h),
+                (0.0, 0.32 * h),
+                (0.14 * w, 0.40 * h),
+            ));
+            cone.extend(bezier(
+                (0.14 * w, 0.40 * h),
+                (0.10 * w, 0.30 * h),
+                (0.14 * w, 0.12 * h),
+                (0.15 * w, 0.0),
+            ));
+            let band = vec![
+                (-0.152 * w, 0.0),
+                (0.152 * w, 0.0),
+                (0.138 * w, 0.065 * h),
+                (-0.14 * w, 0.065 * h),
+            ];
+            let buckle = vec![
+                (-0.035 * w, 0.01 * h),
+                (0.035 * w, 0.01 * h),
+                (0.035 * w, 0.055 * h),
+                (-0.035 * w, 0.055 * h),
+            ];
+            fill(
+                c,
+                place(&oval(0.0, 0.0, 0.23 * w, 0.045 * h), ax, oy, -8.0, 1.0, 1.0),
+                rgb(0.14, 0.07, 0.22),
+            );
+            fill(
+                c,
+                place(&cone, ax, oy, -8.0, 1.0, 1.0),
+                rgb(0.14, 0.07, 0.22),
+            );
             fill(c, place(&band, ax, oy, -8.0, 1.0, 1.0), rgb(1.0, 0.55, 0.1));
-            fill(c, place(&buckle, ax, oy, -8.0, 1.0, 1.0), rgb(1.0, 0.85, 0.3));
+            fill(
+                c,
+                place(&buckle, ax, oy, -8.0, 1.0, 1.0),
+                rgb(1.0, 0.85, 0.3),
+            );
         }
     }
 }
@@ -539,9 +817,16 @@ fn cool(c: &mut Canvas, x0: f32, y0: f32, size: f32) {
         let vx = (rnd(i, 2) as f32 - 0.5) * 1.1 * w;
         let vy = (0.9 + rnd(i, 3) as f32 * 0.7) * h;
         let g = 2.0 * 1.25 * h;
-        let (x, y) = (cx + vx * local, tip + 0.05 * h - (vy * local - 0.5 * g * local * local));
+        let (x, y) = (
+            cx + vx * local,
+            tip + 0.05 * h - (vy * local - 0.5 * g * local * local),
+        );
         let r = 1.4 + 1.8 * rnd(i, 4) as f32;
-        c.fill(&oval(x * S, y * S, r * S, r * 1.25 * S), WHITE, 0.75 * fade_in * fade_out);
+        c.fill(
+            &oval(x * S, y * S, r * S, r * 1.25 * S),
+            WHITE,
+            0.75 * fade_in * fade_out,
+        );
     }
 
     let ease = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3);
@@ -553,15 +838,45 @@ fn cool(c: &mut Canvas, x0: f32, y0: f32, size: f32) {
     let gy = y0 + h - (0.36 * h) - lift - bob;
     let ink = rgb(0.05, 0.06, 0.12);
     for dx in [-0.16f32, 0.16] {
-        let lens = place(&rect(-0.13 * w, -0.075 * h, 0.13 * w, 0.075 * h), cx + dx * w, gy, 0.0, 1.0, 1.0);
+        let lens = place(
+            &rect(-0.13 * w, -0.075 * h, 0.13 * w, 0.075 * h),
+            cx + dx * w,
+            gy,
+            0.0,
+            1.0,
+            1.0,
+        );
         c.fill(&lens, ink, 0.96);
         // A glint sweeping across.
         let sweep = (t * 0.9) % 1.0 * 1.4 - 0.2;
         let gx = -0.13 * w + sweep * 0.26 * w;
-        let streak = place(&[(gx, -0.06 * h), (gx + 0.035 * w, -0.06 * h), (gx + 0.015 * w, 0.06 * h), (gx - 0.02 * w, 0.06 * h)], cx + dx * w, gy, 0.0, 1.0, 1.0);
+        let streak = place(
+            &[
+                (gx, -0.06 * h),
+                (gx + 0.035 * w, -0.06 * h),
+                (gx + 0.015 * w, 0.06 * h),
+                (gx - 0.02 * w, 0.06 * h),
+            ],
+            cx + dx * w,
+            gy,
+            0.0,
+            1.0,
+            1.0,
+        );
         c.fill_in(&streak, Some(&lens), WHITE, 0.5);
     }
-    c.fill(&place(&rect(-0.04 * w, 0.012 * h, 0.04 * w, 0.035 * h), cx, gy, 0.0, 1.0, 1.0), ink, 0.96);
+    c.fill(
+        &place(
+            &rect(-0.04 * w, 0.012 * h, 0.04 * w, 0.035 * h),
+            cx,
+            gy,
+            0.0,
+            1.0,
+            1.0,
+        ),
+        ink,
+        0.96,
+    );
 }
 
 // ---------- the droplet of the About page ----------
@@ -588,7 +903,11 @@ pub fn about_drop(sx: f32, sy: f32) -> Vec<u8> {
             let mut hits = 0;
             for sy in 0..3 {
                 for sx in 0..3 {
-                    if inside(&outline, x as f32 + (sx as f32 + 0.5) / 3.0, y as f32 + (sy as f32 + 0.5) / 3.0) {
+                    if inside(
+                        &outline,
+                        x as f32 + (sx as f32 + 0.5) / 3.0,
+                        y as f32 + (sy as f32 + 0.5) / 3.0,
+                    ) {
                         hits += 1;
                     }
                 }
@@ -611,7 +930,11 @@ fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
         for &byte in data {
             crc ^= byte as u32;
             for _ in 0..8 {
-                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
             }
         }
         !crc
@@ -673,6 +996,9 @@ mod tests {
         assert_eq!(&bmp[..2], b"BM");
         let width = i32::from_le_bytes(bmp[18..22].try_into().unwrap());
         let height = i32::from_le_bytes(bmp[22..26].try_into().unwrap());
-        assert_eq!((width, height), ((BANNER_W as f32 * S) as i32, (BANNER_H as f32 * S) as i32));
+        assert_eq!(
+            (width, height),
+            ((BANNER_W as f32 * S) as i32, (BANNER_H as f32 * S) as i32)
+        );
     }
 }

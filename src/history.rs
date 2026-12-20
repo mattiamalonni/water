@@ -169,10 +169,17 @@ pub fn build(
     };
     let (lo, hi) = (start.to_string(), end.to_string());
     let mut totals = [0u32; 3];
-    for (series, map) in [data.drank, data.snoozed, data.dismissed].into_iter().enumerate() {
+    for (series, map) in [data.drank, data.snoozed, data.dismissed]
+        .into_iter()
+        .enumerate()
+    {
         for (key, &value) in map.range(lo.clone()..=hi.clone()) {
-            let Some(date) = parse_date(key) else { continue };
-            let Some(bar) = bars.get_mut(slot_of(date)) else { continue };
+            let Some(date) = parse_date(key) else {
+                continue;
+            };
+            let Some(bar) = bars.get_mut(slot_of(date)) else {
+                continue;
+            };
             match series {
                 0 => bar.drank += value,
                 1 => bar.snoozed += value,
@@ -184,7 +191,11 @@ pub fn build(
     let [drank, snoozed, dismissed] = totals;
 
     let elapsed_days = ((end.min(today) - start).whole_days() + 1).max(0) as f64;
-    let average = if elapsed_days > 0.0 { drank as f64 / elapsed_days } else { 0.0 };
+    let average = if elapsed_days > 0.0 {
+        drank as f64 / elapsed_days
+    } else {
+        0.0
+    };
 
     let fill = crate::i18n::fill;
     let title = match period {
@@ -240,12 +251,23 @@ fn goal_on(goals: &BTreeMap<String, u32>, day: &str, fallback: u32) -> u32 {
 /// day is judged against the goal in force *that day* (`goals`), so raising
 /// the goal today doesn't break last week's streak. Today only extends the
 /// streak once its goal is met; until then yesterday's streak still stands.
-pub fn streak(drank: &BTreeMap<String, u32>, goals: &BTreeMap<String, u32>, fallback_goal: u32, today: Date) -> u32 {
+pub fn streak(
+    drank: &BTreeMap<String, u32>,
+    goals: &BTreeMap<String, u32>,
+    fallback_goal: u32,
+    today: Date,
+) -> u32 {
     let met = |day: Date| {
         let key = day.to_string();
-        drank.get(&key).is_some_and(|&n| n >= goal_on(goals, &key, fallback_goal))
+        drank
+            .get(&key)
+            .is_some_and(|&n| n >= goal_on(goals, &key, fallback_goal))
     };
-    let mut day = if met(today) { today } else { today - Duration::days(1) };
+    let mut day = if met(today) {
+        today
+    } else {
+        today - Duration::days(1)
+    };
     let mut count = 0;
     while met(day) {
         count += 1;
@@ -270,7 +292,11 @@ pub fn week_summary(
     s: &Strings,
 ) -> WeekSummary {
     let none = BTreeMap::new();
-    let data = Data { drank, snoozed: &none, dismissed: &none };
+    let data = Data {
+        drank,
+        snoozed: &none,
+        dismissed: &none,
+    };
     let this = build(&data, Period::Week, 0, today, goal, s);
     let last = build(&data, Period::Week, 1, today, goal, s);
     WeekSummary {
@@ -305,7 +331,11 @@ mod tests {
         let drank = map(&[("2026-12-14", 3), ("2026-12-18", 5), ("2026-12-13", 9)]);
         let snoozed = map(&[("2026-12-15", 2)]);
         let dismissed = map(&[("2026-12-16", 4), ("2026-12-13", 7)]);
-        let data = Data { drank: &drank, snoozed: &snoozed, dismissed: &dismissed };
+        let data = Data {
+            drank: &drank,
+            snoozed: &snoozed,
+            dismissed: &dismissed,
+        };
 
         let view = build(&data, Period::Week, 0, today, 8, i18n::t());
         assert_eq!(view.bars.len(), 7);
@@ -328,7 +358,11 @@ mod tests {
         let today = Date::from_calendar_date(2026, Month::January, 10).unwrap();
         let drank = map(&[("2025-12-31", 4), ("2025-12-01", 2), ("2025-06-15", 7)]);
         let none = BTreeMap::new();
-        let data = Data { drank: &drank, snoozed: &none, dismissed: &none };
+        let data = Data {
+            drank: &drank,
+            snoozed: &none,
+            dismissed: &none,
+        };
         let month = build(&data, Period::Month, 1, today, 8, i18n::t());
         assert_eq!(month.bars.len(), 31);
         assert_eq!(month.drank, 6);
@@ -368,7 +402,12 @@ mod tests {
     fn week_summary_compares_with_previous_week() {
         i18n::set("en");
         let today = Date::from_calendar_date(2026, Month::December, 20).unwrap(); // Sunday
-        let drank = map(&[("2026-12-14", 8), ("2026-12-15", 9), ("2026-12-16", 4), ("2026-12-10", 5)]);
+        let drank = map(&[
+            ("2026-12-14", 8),
+            ("2026-12-15", 9),
+            ("2026-12-16", 4),
+            ("2026-12-10", 5),
+        ]);
         let summary = week_summary(&drank, &BTreeMap::new(), 8, today, i18n::t());
         assert_eq!(summary.total, 21);
         assert_eq!(summary.days_at_goal, 2);
@@ -379,18 +418,52 @@ mod tests {
     #[test]
     fn titles_use_each_language_s_date_pattern() {
         let none = BTreeMap::new();
-        let data = Data { drank: &none, snoozed: &none, dismissed: &none };
+        let data = Data {
+            drank: &none,
+            snoozed: &none,
+            dismissed: &none,
+        };
         let today = Date::from_calendar_date(2026, Month::December, 18).unwrap();
-        let week = |code: &str| build(&data, Period::Week, 0, today, 8, crate::i18n::strings_for(code)).title;
+        let week = |code: &str| {
+            build(
+                &data,
+                Period::Week,
+                0,
+                today,
+                8,
+                crate::i18n::strings_for(code),
+            )
+            .title
+        };
         assert_eq!(week("pl"), "14–20 grudnia 2026"); // genitive after a day number
         assert_eq!(week("ru"), "14–20 декабря 2026");
         assert_eq!(week("ja"), "2026年12月14日〜20日");
         assert_eq!(week("zh"), "2026年12月14日–20日");
-        let month = |code: &str| build(&data, Period::Month, 0, today, 8, crate::i18n::strings_for(code)).title;
+        let month = |code: &str| {
+            build(
+                &data,
+                Period::Month,
+                0,
+                today,
+                8,
+                crate::i18n::strings_for(code),
+            )
+            .title
+        };
         assert_eq!(month("ru"), "Декабрь 2026");
         assert_eq!(month("ja"), "2026年12月");
         // Bar titles for single days.
-        let bar = build(&data, Period::Week, 0, today, 8, crate::i18n::strings_for("ja")).bars[4].title.clone();
+        let bar = build(
+            &data,
+            Period::Week,
+            0,
+            today,
+            8,
+            crate::i18n::strings_for("ja"),
+        )
+        .bars[4]
+            .title
+            .clone();
         assert_eq!(bar, "12月18日");
     }
 }

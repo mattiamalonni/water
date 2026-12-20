@@ -4,7 +4,7 @@
 //! are transactional, and the history can grow for years without slowing
 //! anything down. macOS ships SQLite, so nothing extra is bundled.
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -79,16 +79,18 @@ impl Store {
 
     pub fn add_snooze(&self, day: &str, goal: u32) {
         self.touch(day, Some(goal));
-        let _ = self
-            .conn
-            .execute("UPDATE days SET snoozed = snoozed + 1 WHERE day = ?1", params![day]);
+        let _ = self.conn.execute(
+            "UPDATE days SET snoozed = snoozed + 1 WHERE day = ?1",
+            params![day],
+        );
     }
 
     pub fn add_dismissal(&self, day: &str, goal: u32) {
         self.touch(day, Some(goal));
-        let _ = self
-            .conn
-            .execute("UPDATE days SET dismissed = dismissed + 1 WHERE day = ?1", params![day]);
+        let _ = self.conn.execute(
+            "UPDATE days SET dismissed = dismissed + 1 WHERE day = ?1",
+            params![day],
+        );
     }
 
     /// Correct all three numbers of a day at once.
@@ -158,8 +160,15 @@ impl Store {
 
     /// One-time import of the per-day maps older versions kept in
     /// `config.json`, in a single transaction.
-    pub fn import(&mut self, drank: &BTreeMap<String, u32>, snoozed: &BTreeMap<String, u32>, dismissed: &BTreeMap<String, u32>) {
-        let Ok(tx) = self.conn.transaction() else { return };
+    pub fn import(
+        &mut self,
+        drank: &BTreeMap<String, u32>,
+        snoozed: &BTreeMap<String, u32>,
+        dismissed: &BTreeMap<String, u32>,
+    ) {
+        let Ok(tx) = self.conn.transaction() else {
+            return;
+        };
         let mut all: BTreeMap<&String, (u32, u32, u32)> = BTreeMap::new();
         for (day, n) in drank {
             all.entry(day).or_default().0 = *n;
@@ -248,7 +257,8 @@ mod tests {
     fn importing_the_old_json_maps_is_idempotent() {
         let mut store = Store::in_memory();
         let drank: BTreeMap<String, u32> = [("2026-12-10".to_string(), 7)].into();
-        let snoozed: BTreeMap<String, u32> = [("2026-12-10".to_string(), 2), ("2026-12-09".to_string(), 1)].into();
+        let snoozed: BTreeMap<String, u32> =
+            [("2026-12-10".to_string(), 2), ("2026-12-09".to_string(), 1)].into();
         let dismissed = BTreeMap::new();
         store.import(&drank, &snoozed, &dismissed);
         store.import(&drank, &snoozed, &dismissed);

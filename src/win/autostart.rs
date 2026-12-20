@@ -1,7 +1,7 @@
 //! Start at login on Windows: a value under the per-user `Run` registry key
 //! (Settings → Apps → Startup lists it, so the user can also switch it off there).
 
-use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE: &str = "Water";

@@ -2,27 +2,26 @@
 
 Thanks for looking! Water is a small native macOS app (Rust + AppKit). Before opening a pull request:
 
-1. `cargo test --release` must pass.
-2. `./scripts/build-app.sh` builds `Water.app`; run it and look at what you changed. UI changes should be checked in more than one language (the strings live in `src/i18n.rs`; every language must define every field, a test enforces it).
-3. Keep the UI on the existing grid (card padding 16, row height 40, 12 between cards) and use the single droplet from `src/icon.rs` for any artwork.
-4. New user-visible text goes into all languages.
+1. `cargo fmt --check` must pass (run `cargo fmt` to apply it).
+2. `cargo test --release` must pass.
+3. `./scripts/build-app.sh` builds `Water.app`; run it and look at what you changed. UI changes should be checked in more than one language (the strings live in `src/i18n.rs`; every language must define every field, a test enforces it).
+4. Keep the UI on the existing grid (card padding 16, row height 40, 12 between cards) and use the single droplet from `src/icon.rs` for any artwork.
+5. New user-visible text goes into all languages.
 
 ## Project layout
 
 | File | What it does |
 | --- | --- |
 | `src/main.rs` | Event loop, tray menu, timer, reminder logic |
-| `src/settings.rs` | The native settings window: tabs, chart, dialogs, and the build-time renderers (app icon, installer background, README screenshots) |
 | `src/history.rs` | Pure statistics: periods, streak, weekly summary |
 | `src/config.rs` | Settings (JSON), quiet hours, login item |
 | `src/store.rs` | The history: one SQLite row per day (`history.sqlite`), imported once from the old `config.json` maps |
-| `src/presence.rs` | Away / camera / calendar detection |
-| `src/notify.rs` | Notifications and banner actions (UserNotifications) |
 | `src/i18n.rs` | All strings, plural rules and date patterns for the 11 languages |
 | `src/icon.rs` | The one droplet shape used by the menu bar, the UI and the app icon |
 | `src/instance.rs` | One running copy at a time |
-| `src/festive.rs` | Seasonal easter eggs for the settings banner (set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time; the names are listed at the top of the file) |
-| `src/win/` | The Windows versions of the app shell and settings window (WinUI 3 through `windows-reactor`), the banner drawn in software (`art.rs`), notifications (toasts), presence and the login item; same function names as the Mac modules. `src/season.rs` holds the season calendar and the secrets' state, shared with the Mac. There is no way to run the Windows UI on a Mac: CI builds it and takes screenshots (`scripts/ci-smoke.ps1`) |
+| `src/season.rs` | The season calendar and the secrets' state, shared by both platforms |
+| `src/mac/` | The macOS implementation: settings window (tabs, chart, dialogs, build-time renderers for app icon, installer background, README screenshots), away / camera / calendar detection, notifications and banner actions (UserNotifications), seasonal easter eggs for the settings banner (`festive.rs`; set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time — the names are at the top of the file) |
+| `src/win/` | The Windows implementation: app shell and settings window (WinUI 3 through `windows-reactor`), the banner drawn in software (`art.rs`), toasts, presence and the login item; same module names as `src/mac/`, re-exported at the root of `main.rs`. There is no way to run the Windows UI on a Mac: CI builds it and takes screenshots (`scripts/ci-smoke.ps1`) |
 
 ## Scripts
 

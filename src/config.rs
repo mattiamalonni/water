@@ -1,11 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::PathBuf,
-};
 #[cfg(target_os = "macos")]
 use std::process::Command;
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 pub const DEFAULT_INTERVAL_SECS: u64 = 30 * 60;
 pub const DEFAULT_GOAL: u32 = 8;
@@ -148,30 +144,35 @@ impl Config {
     pub fn load() -> Self {
         let mut legacy = LegacyHistory::default();
         let mut cfg = match fs::read_to_string(Self::path()) {
-            Err(_) => Self { first_run: true, ..Self::default() },
+            Err(_) => Self {
+                first_run: true,
+                ..Self::default()
+            },
             // Editors on Windows like to start a file with a byte-order mark.
             Ok(text) => serde_json::from_str::<Self>(text.trim_start_matches('\u{feff}'))
                 .map(|cfg| {
-                    legacy = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+                    legacy = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+                        .unwrap_or_default();
                     cfg
                 })
                 .unwrap_or_else(|err| {
-                // Don't silently start from scratch and overwrite the user's
-                // history: keep the unreadable file next to it.
-                let stamp = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let backup = Self::path().with_extension(format!("json.corrupt-{stamp}"));
-                eprintln!("config unreadable ({err}); kept as {}", backup.display());
-                let _ = fs::rename(Self::path(), backup);
-                Self::default()
-            }),
+                    // Don't silently start from scratch and overwrite the user's
+                    // history: keep the unreadable file next to it.
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let backup = Self::path().with_extension(format!("json.corrupt-{stamp}"));
+                    eprintln!("config unreadable ({err}); kept as {}", backup.display());
+                    let _ = fs::rename(Self::path(), backup);
+                    Self::default()
+                }),
         };
 
         // Sanitize values coming from a hand-edited config file.
         cfg.interval_secs = cfg.interval_secs.clamp(60, 24 * 60 * 60);
-        cfg.quiet_hours.retain(|slot| slot.start < 1440 && slot.end < 1440);
+        cfg.quiet_hours
+            .retain(|slot| slot.start < 1440 && slot.end < 1440);
         cfg.quiet_hours.truncate(MAX_QUIET_SLOTS);
         cfg.goal = cfg.goal.clamp(MIN_GOAL, MAX_GOAL);
         if !matches!(cfg.tray_style.as_str(), "count" | "progress" | "icon") {
@@ -181,16 +182,21 @@ impl Config {
             cfg.language = "auto".into();
         }
         // Move history out of an older config file into the database, once.
-        if !legacy.history.is_empty() || !legacy.snoozes.is_empty() || !legacy.dismissals.is_empty() {
+        if !legacy.history.is_empty() || !legacy.snoozes.is_empty() || !legacy.dismissals.is_empty()
+        {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let _ = fs::copy(Self::path(), Self::path().with_extension(format!("json.before-db-{stamp}")));
-            crate::store::global()
-                .lock()
-                .unwrap()
-                .import(&legacy.history, &legacy.snoozes, &legacy.dismissals);
+            let _ = fs::copy(
+                Self::path(),
+                Self::path().with_extension(format!("json.before-db-{stamp}")),
+            );
+            crate::store::global().lock().unwrap().import(
+                &legacy.history,
+                &legacy.snoozes,
+                &legacy.dismissals,
+            );
             cfg.save(); // rewritten without the history
         }
         // Counts logged on a day the app never got to save must not be lost
@@ -228,7 +234,9 @@ impl Config {
     /// Right now falls inside one of the quiet-hours slots.
     pub fn in_quiet_hours(&self) -> bool {
         let (minute, weekday) = (now_minutes(), now_weekday());
-        self.quiet_hours.iter().any(|slot| slot.contains(minute, weekday))
+        self.quiet_hours
+            .iter()
+            .any(|slot| slot.contains(minute, weekday))
     }
 
     /// Reminders should be skipped right now (target met, or a quiet slot).
@@ -293,14 +301,20 @@ impl Config {
     /// The pending reminder was dismissed (explicitly, or by being ignored).
     pub fn dismiss_pending(&mut self) {
         if let Some(day) = self.pending_reminder.take() {
-            crate::store::global().lock().unwrap().add_dismissal(&day, self.goal);
+            crate::store::global()
+                .lock()
+                .unwrap()
+                .add_dismissal(&day, self.goal);
             self.save();
         }
     }
 
     pub fn record_snooze(&mut self) {
         self.resolve_pending();
-        crate::store::global().lock().unwrap().add_snooze(&today(), self.goal);
+        crate::store::global()
+            .lock()
+            .unwrap()
+            .add_snooze(&today(), self.goal);
         self.save();
     }
 
@@ -340,7 +354,11 @@ pub fn now_weekday() -> u8 {
 pub fn tomorrow_morning() -> std::time::SystemTime {
     let now = local_now();
     let at_eight = now.replace_time(time::Time::from_hms(8, 0, 0).unwrap());
-    let target = if now < at_eight { at_eight } else { at_eight + time::Duration::days(1) };
+    let target = if now < at_eight {
+        at_eight
+    } else {
+        at_eight + time::Duration::days(1)
+    };
     target.into()
 }
 
@@ -352,8 +370,7 @@ pub fn clock_text(at: std::time::SystemTime) -> String {
 }
 
 pub fn today() -> String {
-    let now = time::OffsetDateTime::now_local()
-        .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     now.date().to_string()
 }
 
@@ -416,26 +433,53 @@ mod tests {
 
     #[test]
     fn quiet_slot_handles_midnight_wrap() {
-        let day = QuietSlot { start: 12 * 60, end: 14 * 60, days: ALL_DAYS };
+        let day = QuietSlot {
+            start: 12 * 60,
+            end: 14 * 60,
+            days: ALL_DAYS,
+        };
         assert!(day.contains(12 * 60, MON) && day.contains(13 * 60 + 59, SUN));
         assert!(!day.contains(14 * 60, MON) && !day.contains(9 * 60, MON));
 
-        let night = QuietSlot { start: 22 * 60, end: 7 * 60, days: ALL_DAYS };
-        assert!(night.contains(23 * 60, MON) && night.contains(0, MON) && night.contains(6 * 60 + 59, MON));
+        let night = QuietSlot {
+            start: 22 * 60,
+            end: 7 * 60,
+            days: ALL_DAYS,
+        };
+        assert!(
+            night.contains(23 * 60, MON)
+                && night.contains(0, MON)
+                && night.contains(6 * 60 + 59, MON)
+        );
         assert!(!night.contains(7 * 60, MON) && !night.contains(12 * 60, MON));
 
-        assert!(!QuietSlot { start: 60, end: 60, days: ALL_DAYS }.contains(60, MON));
+        assert!(
+            !QuietSlot {
+                start: 60,
+                end: 60,
+                days: ALL_DAYS
+            }
+            .contains(60, MON)
+        );
     }
 
     #[test]
     fn quiet_slot_respects_days() {
         // Weekend mornings only.
-        let weekend = QuietSlot { start: 0, end: 10 * 60, days: 1 << SAT | 1 << SUN };
+        let weekend = QuietSlot {
+            start: 0,
+            end: 10 * 60,
+            days: 1 << SAT | 1 << SUN,
+        };
         assert!(weekend.contains(9 * 60, SAT) && weekend.contains(9 * 60, SUN));
         assert!(!weekend.contains(9 * 60, MON) && !weekend.contains(9 * 60, FRI));
 
         // A Friday night slot runs into Saturday morning, but not Friday morning.
-        let friday_night = QuietSlot { start: 22 * 60, end: 7 * 60, days: 1 << FRI };
+        let friday_night = QuietSlot {
+            start: 22 * 60,
+            end: 7 * 60,
+            days: 1 << FRI,
+        };
         assert!(friday_night.contains(23 * 60, FRI));
         assert!(friday_night.contains(3 * 60, SAT));
         assert!(!friday_night.contains(3 * 60, FRI));

@@ -29,7 +29,12 @@ pub fn acquire() -> Option<File> {
         let _ = fs::create_dir_all(parent);
     }
     // If the lock file can't even be opened, don't refuse to start.
-    let file = OpenOptions::new().create(true).write(true).truncate(false).open(path).ok()?;
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
     match file.try_lock() {
         Err(TryLockError::WouldBlock) => {
             ask_running_copy_to_show_settings();
@@ -81,7 +86,9 @@ fn ask_running_copy_to_show_settings() {
 /// In the running copy: open the settings when another launch asks for it.
 #[cfg(windows)]
 pub fn listen() {
-    let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", PORT)) else { return };
+    let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", PORT)) else {
+        return;
+    };
     std::thread::spawn(move || {
         let mut buf = [0u8; 32];
         while let Ok((n, _)) = socket.recv_from(&mut buf) {

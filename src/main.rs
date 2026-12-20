@@ -1,45 +1,28 @@
 // No console window next to the tray icon on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
-
 // Platform-specific modules leave some helpers unused on the other system.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 mod config;
 mod history;
-mod season;
 mod i18n;
 mod icon;
 mod instance;
+mod season;
 mod store;
 
-// The parts that talk to the operating system: one implementation per platform,
-// same function names, so the rest of the app doesn't care which it is.
+// The parts that talk to the operating system live in `mac/` and `win/`: one
+// implementation per platform, same function names. Re-exported at the root so
+// the shared code can keep calling `crate::notify`, `crate::settings`, etc.
 #[cfg(target_os = "macos")]
-mod festive;
+mod mac;
 #[cfg(target_os = "macos")]
-mod notify;
-#[cfg(target_os = "macos")]
-mod presence;
-#[cfg(target_os = "macos")]
-mod settings;
+pub use mac::{festive, notify, presence, settings};
+
 #[cfg(windows)]
-#[path = "win/autostart.rs"]
-mod win_autostart;
+mod win;
 #[cfg(windows)]
-#[path = "win/notify.rs"]
-mod notify;
-#[cfg(windows)]
-#[path = "win/presence.rs"]
-mod presence;
-#[cfg(windows)]
-#[path = "win/settings.rs"]
-mod settings;
-#[cfg(windows)]
-#[path = "win/app.rs"]
-mod win_app;
-#[cfg(windows)]
-#[path = "win/art.rs"]
-mod art;
+pub use win::{app as win_app, art, autostart as win_autostart, notify, presence, settings};
 
 use config::{Config, SNOOZE_SECS};
 #[cfg(target_os = "macos")]
@@ -57,8 +40,8 @@ use tao::{
 };
 #[cfg(target_os = "macos")]
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
     TrayIcon, TrayIconBuilder,
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
 
 #[derive(Debug, Clone)]
@@ -247,7 +230,6 @@ fn spawn_timer() {
             }
         })
         .unwrap();
-
 }
 
 #[cfg(target_os = "macos")]
@@ -451,77 +433,77 @@ pub enum After {
 
 /// A tray-menu action ("drink", "snooze", …), or one from a notification button.
 pub fn run_action(id: &str) -> After {
-        match id {
-            "drink" => {
-                let state = APP.get().unwrap();
-                // Crossing the target (not just being above it) earns a cheer.
-                let cheer = {
-                    let mut cfg = state.config.lock().unwrap();
-                    cfg.roll_day();
-                    cfg.glasses += 1;
-                    cfg.resolve_pending();
-                    cfg.save();
-                    (cfg.glasses == cfg.goal).then_some((cfg.goal, cfg.sound))
-                };
-                if let Some((goal, sound)) = cheer {
-                    notify::goal_reached(goal, sound);
-                }
-                // Just drank: the next reminder is a full interval away.
-                let mut timer = state.timer.lock().unwrap();
-                timer.remaining = timer.interval;
-                timer.owed = false;
+    match id {
+        "drink" => {
+            let state = APP.get().unwrap();
+            // Crossing the target (not just being above it) earns a cheer.
+            let cheer = {
+                let mut cfg = state.config.lock().unwrap();
+                cfg.roll_day();
+                cfg.glasses += 1;
+                cfg.resolve_pending();
+                cfg.save();
+                (cfg.glasses == cfg.goal).then_some((cfg.goal, cfg.sound))
+            };
+            if let Some((goal, sound)) = cheer {
+                notify::goal_reached(goal, sound);
             }
-            "undo" => {
-                let state = APP.get().unwrap();
-                state.config.lock().unwrap().undo_glass();
-            }
-            "snooze" => {
-                let state = APP.get().unwrap();
-                state.config.lock().unwrap().record_snooze();
-                let mut timer = state.timer.lock().unwrap();
-                timer.remaining = SNOOZE_SECS;
-                timer.owed = false;
-            }
-            "dismiss" => {
-                // From a notification button, or a notification that was
-                // tapped or swiped away.
-                let state = APP.get().unwrap();
-                state.config.lock().unwrap().dismiss_pending();
-            }
-            "pause_1h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(3600))),
-            "pause_2h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(7200))),
-            "pause_tomorrow" => set_pause(Pause::Until(config::tomorrow_morning())),
-            "pause_manual" => set_pause(Pause::Manual),
-            "resume" => {
-                let state = APP.get().unwrap();
-                let mut timer = state.timer.lock().unwrap();
-                timer.pause = Pause::Off;
-                timer.remaining = timer.interval;
-            }
-            "settings" => return After::Settings,
-            "quit" => return After::Quit,
-            _ => {}
+            // Just drank: the next reminder is a full interval away.
+            let mut timer = state.timer.lock().unwrap();
+            timer.remaining = timer.interval;
+            timer.owed = false;
         }
+        "undo" => {
+            let state = APP.get().unwrap();
+            state.config.lock().unwrap().undo_glass();
+        }
+        "snooze" => {
+            let state = APP.get().unwrap();
+            state.config.lock().unwrap().record_snooze();
+            let mut timer = state.timer.lock().unwrap();
+            timer.remaining = SNOOZE_SECS;
+            timer.owed = false;
+        }
+        "dismiss" => {
+            // From a notification button, or a notification that was
+            // tapped or swiped away.
+            let state = APP.get().unwrap();
+            state.config.lock().unwrap().dismiss_pending();
+        }
+        "pause_1h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(3600))),
+        "pause_2h" => set_pause(Pause::Until(SystemTime::now() + Duration::from_secs(7200))),
+        "pause_tomorrow" => set_pause(Pause::Until(config::tomorrow_morning())),
+        "pause_manual" => set_pause(Pause::Manual),
+        "resume" => {
+            let state = APP.get().unwrap();
+            let mut timer = state.timer.lock().unwrap();
+            timer.pause = Pause::Off;
+            timer.remaining = timer.interval;
+        }
+        "settings" => return After::Settings,
+        "quit" => return After::Quit,
+        _ => {}
+    }
     After::Nothing
 }
 
 /// The countdown reached zero: remind, hold back or skip.
 pub fn on_tick() {
-        let state = APP.get().unwrap();
-        let (silenced, held_back) = {
-            let mut cfg = state.config.lock().unwrap();
-            if cfg.roll_day() {
-                cfg.save();
-            }
-            (cfg.reminders_silenced(), user_unavailable(&cfg))
-        };
-        if silenced {
-            // Quiet hours and a met goal are skipped for good.
-        } else if held_back {
-            state.timer.lock().unwrap().owed = true;
-        } else {
-            deliver_reminder();
+    let state = APP.get().unwrap();
+    let (silenced, held_back) = {
+        let mut cfg = state.config.lock().unwrap();
+        if cfg.roll_day() {
+            cfg.save();
         }
+        (cfg.reminders_silenced(), user_unavailable(&cfg))
+    };
+    if silenced {
+        // Quiet hours and a met goal are skipped for good.
+    } else if held_back {
+        state.timer.lock().unwrap().owed = true;
+    } else {
+        deliver_reminder();
+    }
 }
 
 /// Once a minute: weekly summary and reminders that were held back.
@@ -569,7 +551,9 @@ pub fn status_line() -> String {
     let s = i18n::t();
     let next = match timer.pause {
         Pause::Manual => s.paused.to_string(),
-        Pause::Until(end) => s.status_paused_until.replace("{}", &config::clock_text(end)),
+        Pause::Until(end) => s
+            .status_paused_until
+            .replace("{}", &config::clock_text(end)),
         Pause::Off if cfg.reminders_silenced() => s.status_quiet.to_string(),
         Pause::Off => s
             .status_next
@@ -577,7 +561,8 @@ pub fn status_line() -> String {
     };
     let line = format!(
         "{}  ·  {}",
-        s.status.replace("{}", &format!("{} / {}", cfg.glasses, cfg.goal)),
+        s.status
+            .replace("{}", &format!("{} / {}", cfg.glasses, cfg.goal)),
         next
     );
     debug_log(&format!("status: {line}"));
@@ -593,7 +578,9 @@ fn sync_ui(ui: Option<&Ui>) {
     let timer = state.timer.lock().unwrap();
     match cfg.tray_style.as_str() {
         "icon" => ui.tray.set_title(None::<&str>),
-        "progress" => ui.tray.set_title(Some(format!("{}/{}", cfg.glasses, cfg.goal))),
+        "progress" => ui
+            .tray
+            .set_title(Some(format!("{}/{}", cfg.glasses, cfg.goal))),
         _ => ui.tray.set_title(Some(cfg.glasses.to_string())),
     }
     ui.undo.set_enabled(cfg.glasses > 0);
@@ -660,9 +647,14 @@ fn send_weekly_summary_if_due() {
         }
         let s = i18n::t();
         let days = store::global().lock().unwrap().load();
-        let summary = history::week_summary(&days.drank, &days.goals, cfg.goal, history::today(), s);
+        let summary =
+            history::week_summary(&days.drank, &days.goals, cfg.goal, history::today(), s);
         let diff = summary.total as i64 - summary.previous_total as i64;
-        let delta = if diff > 0 { format!("+{diff}") } else { diff.to_string() };
+        let delta = if diff > 0 {
+            format!("+{diff}")
+        } else {
+            diff.to_string()
+        };
         let text = s
             .summary_body
             .replace("{total}", &summary.total.to_string())
@@ -723,7 +715,11 @@ fn keep_timer_accurate() {
 pub fn win_log(message: &str) {
     use std::io::Write;
     let path = Config::path().with_file_name("water.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(file, "{message}");
     }
 }
@@ -765,7 +761,13 @@ fn spawn_selftest() {
 
         pause();
         snapshot("start");
-        for action in ["pause_1h", "pause_2h", "pause_tomorrow", "pause_manual", "resume"] {
+        for action in [
+            "pause_1h",
+            "pause_2h",
+            "pause_tomorrow",
+            "pause_manual",
+            "resume",
+        ] {
             menu_action(action);
             pause();
             snapshot(action);
@@ -813,7 +815,11 @@ fn spawn_selftest() {
         emit(UserEvent::Minute);
         pause();
         snapshot("back again (owed delivered, timer full)");
-        debug_log(&format!("camera in use: {}, away: {}", presence::in_meeting(), presence::is_away()));
+        debug_log(&format!(
+            "camera in use: {}, away: {}",
+            presence::in_meeting(),
+            presence::is_away()
+        ));
 
         // Weekly summary, as if it were Sunday evening.
         config::FORCE_SUMMARY.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -837,7 +843,8 @@ fn spawn_guided_checks(mode: String) {
                 {
                     let state = APP.get().unwrap();
                     let glasses = state.config.lock().unwrap().glasses;
-                    let (_, snoozes, dismissals) = store::global().lock().unwrap().day(&config::today());
+                    let (_, snoozes, dismissals) =
+                        store::global().lock().unwrap().day(&config::today());
                     debug_log(&format!(
                         "banner check: glasses={glasses} snoozes={snoozes} dismissals={dismissals}"
                     ));
@@ -855,4 +862,3 @@ fn spawn_guided_checks(mode: String) {
         }
     });
 }
-
