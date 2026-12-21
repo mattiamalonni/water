@@ -47,7 +47,7 @@ fn connect_events() {
 /// written next to the config once.
 pub fn icon_path() -> String {
     let path = config::Config::path().with_file_name("water.ico");
-    let bytes = include_bytes!("../../assets/icon.ico");
+    let bytes = include_bytes!("../../assets/icon-windows.ico");
     let up_to_date = std::fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64);
     if !up_to_date {
         if let Some(dir) = path.parent() {

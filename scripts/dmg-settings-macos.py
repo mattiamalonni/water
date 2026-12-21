@@ -1,5 +1,5 @@
 # dmgbuild settings for the Water installer disk image.
-# Used by scripts/release.sh:  dmgbuild -s scripts/dmg-settings.py -D app=... -D background=... -D icon=...
+# Used by scripts/release-macos.sh:  dmgbuild -s scripts/dmg-settings-macos.py -D app=... -D background=... -D icon=...
 import os
 
 app_path = defines.get("app", "Water.app")  # noqa: F821 (provided by dmgbuild)

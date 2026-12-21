@@ -26,7 +26,7 @@ Get-ChildItem target\release -Directory | Where-Object { $cargoFolders -notconta
 
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (Test-Path $iscc) {
-    & $iscc "scripts\installer.iss"
+    & $iscc "scripts\installer-windows.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 } else {
     Write-Warning "Inno Setup not found: skipping the installer"

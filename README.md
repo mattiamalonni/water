@@ -76,8 +76,8 @@ Water has no network code at all. Your settings and history live in two small fi
 ## Build from source
 
 ```bash
-./scripts/build-app.sh      # Water.app, signed for your own Mac
-./scripts/release.sh        # also dist/Water-<version>.dmg, .zip and SHA256SUMS
+./scripts/build-app-macos.sh      # Water.app, signed for your own Mac
+./scripts/release-macos.sh        # also dist/Water-<version>.dmg, .zip and SHA256SUMS
 cargo test --release        # unit tests
 ```
 
