@@ -31,6 +31,10 @@ use objc2_foundation::{
 };
 use std::cell::{Cell, RefCell};
 
+mod art;
+use art::droplet_image;
+pub use art::{set_app_icon, write_dmg_background, write_icon_png, write_screenshots};
+
 const WIDTH: f64 = 400.0;
 const HEADER_H: f64 = 170.0;
 /// Header + tab strip (14 above, 26 tall, 14 below): everything but the page.
@@ -80,8 +84,8 @@ fn quiet_height(slots: usize) -> f64 {
         }
 }
 
-/// Card under the quiet hours: skip when away / during meetings.
-const SKIP_H: f64 = 2.0 * ROW_H;
+/// Card under the quiet hours: skip when away.
+const SKIP_H: f64 = ROW_H;
 /// Daily goal card on the Reminders tab: goal and "stop once met".
 const GOAL_H: f64 = 2.0 * ROW_H;
 
@@ -143,7 +147,6 @@ struct Fields {
     test_label: Retained<NSTextField>,
     test_button: Retained<NSButton>,
     skip_away: Retained<NSSwitch>,
-    skip_meetings: Retained<NSSwitch>,
     tray: Retained<NSPopUpButton>,
     goal_value: Retained<NSTextField>,
     goal_stepper: Retained<NSStepper>,
@@ -522,86 +525,6 @@ fn draw_text_left(text: &str, x: f64, y: f64, size: f64, color: &NSColor, bold: 
     }
 }
 
-/// The shared droplet with the banner gradient, as an image (dialog icon).
-fn droplet_image(size: f64) -> Retained<NSImage> {
-    let draw = block2::RcBlock::new(move |rect: NSRect| {
-        let path = droplet_path(NSRect::new(
-            NSPoint::new(
-                rect.origin.x + rect.size.width * 0.1,
-                rect.origin.y + rect.size.height * 0.05,
-            ),
-            NSSize::new(rect.size.width * 0.8, rect.size.height * 0.9),
-        ));
-        if let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
-            NSGradient::alloc(),
-            &rgb(0.36, 0.72, 1.0, 1.0),
-            &rgb(0.10, 0.34, 0.82, 1.0),
-        ) {
-            gradient.drawInBezierPath_angle(&path, -90.0);
-        }
-        objc2::runtime::Bool::YES
-    });
-    NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(size, size), false, &draw)
-}
-
-/// App icon for the Dock and the app switcher: the shared droplet, in white,
-/// on a rounded tile with the banner gradient.
-fn app_icon_image() -> Retained<NSImage> {
-    let draw = block2::RcBlock::new(|rect: NSRect| {
-        let tile = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-            NSRect::new(
-                NSPoint::new(
-                    rect.origin.x + rect.size.width * 0.06,
-                    rect.origin.y + rect.size.height * 0.06,
-                ),
-                NSSize::new(rect.size.width * 0.88, rect.size.height * 0.88),
-            ),
-            rect.size.width * 0.2,
-            rect.size.width * 0.2,
-        );
-        if let Some(gradient) = NSGradient::initWithStartingColor_endingColor(
-            NSGradient::alloc(),
-            &rgb(0.36, 0.72, 1.0, 1.0),
-            &rgb(0.10, 0.34, 0.82, 1.0),
-        ) {
-            gradient.drawInBezierPath_angle(&tile, -90.0);
-        }
-        let drop = droplet_path(NSRect::new(
-            NSPoint::new(
-                rect.origin.x + rect.size.width * 0.27,
-                rect.origin.y + rect.size.height * 0.24,
-            ),
-            NSSize::new(rect.size.width * 0.46, rect.size.height * 0.52),
-        ));
-        rgb(1.0, 1.0, 1.0, 0.96).setFill();
-        drop.fill();
-        objc2::runtime::Bool::YES
-    });
-    NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(1024.0, 1024.0), false, &draw)
-}
-
-pub fn set_app_icon(mtm: MainThreadMarker) {
-    unsafe { NSApp(mtm).setApplicationIconImage(Some(&app_icon_image())) };
-}
-
-/// Render the app icon to a PNG file (used by `scripts/build-app-macos.sh` to make
-/// the bundle's icon from the same drawing as everything else).
-pub fn write_icon_png(path: &str) -> Result<(), String> {
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
-    let tiff = app_icon_image()
-        .TIFFRepresentation()
-        .ok_or("no image data")?;
-    let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("no bitmap")?;
-    let png = unsafe {
-        rep.representationUsingType_properties(
-            NSBitmapImageFileType::PNG,
-            &objc2_foundation::NSDictionary::new(),
-        )
-    }
-    .ok_or("PNG encoding failed")?;
-    std::fs::write(path, png.to_vec()).map_err(|e| e.to_string())
-}
-
 /// Ask before erasing the whole history.
 fn confirm_reset() {
     let mtm = MainThreadMarker::new().expect("alerts run on the main thread");
@@ -621,244 +544,9 @@ fn confirm_reset() {
     }
 }
 
-/// Background of the installer disk image, `k` times 660×400 points: sky
-/// gradient, soft waves, the droplet, a title and an arrow from the app to the
-/// Applications folder. The icons themselves are placed by Finder on top, at
-/// (170, 215) and (490, 215) from the top left (see `scripts/dmg-settings-macos.py`).
-/// Anything important stays above the bottom ~70 points: Finder windows may
-/// show a path bar and status bar over them.
-fn dmg_background_image(k: f64, unsigned: bool) -> Retained<NSImage> {
-    let (w, h) = (660.0 * k, 400.0 * k);
-    let draw = block2::RcBlock::new(move |rect: NSRect| {
-        if let Some(sky) = NSGradient::initWithStartingColor_endingColor(
-            NSGradient::alloc(),
-            &rgb(0.80, 0.90, 0.99, 1.0),
-            &rgb(0.95, 0.98, 1.0, 1.0),
-        ) {
-            sky.drawInRect_angle(rect, 90.0);
-        }
-
-        // Two translucent waves along the bottom, like the app's banner.
-        for (base, amp, phase, color) in [
-            (46.0, 9.0, 0.0, rgb(0.36, 0.72, 1.0, 0.26)),
-            (30.0, 11.0, 2.2, rgb(0.10, 0.34, 0.82, 0.20)),
-        ] {
-            let wave = NSBezierPath::bezierPath();
-            wave.moveToPoint(NSPoint::new(0.0, 0.0));
-            wave.lineToPoint(NSPoint::new(0.0, base * k));
-            let mut x = 0.0;
-            while x <= w {
-                let y = base * k + amp * k * (x / w * std::f64::consts::TAU * 1.5 + phase).sin();
-                wave.lineToPoint(NSPoint::new(x, y));
-                x += 3.0 * k;
-            }
-            wave.lineToPoint(NSPoint::new(w, 0.0));
-            wave.closePath();
-            color.setFill();
-            wave.fill();
-        }
-
-        let navy = rgb(0.09, 0.24, 0.50, 1.0);
-
-        // Droplet, title and instruction at the top.
-        let drop = 46.0 * k;
-        let drop_rect = NSRect::new(
-            NSPoint::new((w - drop) / 2.0, h - 28.0 * k - drop),
-            NSSize::new(drop, drop),
-        );
-        if let Some(fill) = NSGradient::initWithStartingColor_endingColor(
-            NSGradient::alloc(),
-            &rgb(0.36, 0.72, 1.0, 1.0),
-            &rgb(0.10, 0.34, 0.82, 1.0),
-        ) {
-            fill.drawInBezierPath_angle(&droplet_path(drop_rect), -90.0);
-        }
-        draw_text_styled(
-            "Water",
-            w / 2.0,
-            drop_rect.origin.y - 40.0 * k,
-            30.0 * k,
-            &navy,
-            true,
-        );
-        draw_text_styled(
-            "Drag Water to the Applications folder",
-            w / 2.0,
-            drop_rect.origin.y - 64.0 * k,
-            13.0 * k,
-            &navy.colorWithAlphaComponent(0.75),
-            false,
-        );
-
-        // Arrow between the two icons (their centres are 185 points above the bottom).
-        let y = 185.0 * k;
-        let (x0, x1) = (262.0 * k, 396.0 * k);
-        let shaft = NSBezierPath::bezierPath();
-        shaft.moveToPoint(NSPoint::new(x0, y));
-        shaft.lineToPoint(NSPoint::new(x1 - 4.0 * k, y));
-        shaft.setLineWidth(3.0 * k);
-        shaft.setLineCapStyle(objc2_app_kit::NSLineCapStyle::Round);
-        let dash = [1.0_f64 * k, 9.0 * k];
-        unsafe { shaft.setLineDash_count_phase(dash.as_ptr(), 2, 0.0) };
-        navy.colorWithAlphaComponent(0.55).setStroke();
-        shaft.stroke();
-        let head = NSBezierPath::bezierPath();
-        head.moveToPoint(NSPoint::new(x1 + 14.0 * k, y));
-        head.lineToPoint(NSPoint::new(x1 - 6.0 * k, y + 12.0 * k));
-        head.lineToPoint(NSPoint::new(x1 - 6.0 * k, y - 12.0 * k));
-        head.closePath();
-        navy.colorWithAlphaComponent(0.55).setFill();
-        head.fill();
-
-        if unsigned {
-            draw_text_styled(
-                "First launch: right-click Water \u{2192} Open",
-                w / 2.0,
-                74.0 * k,
-                11.5 * k,
-                &navy.colorWithAlphaComponent(0.8),
-                false,
-            );
-        }
-        objc2::runtime::Bool::YES
-    });
-    NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(w, h), false, &draw)
-}
-
-fn write_png(image: &NSImage, path: &str) -> Result<(), String> {
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
-    let tiff = image.TIFFRepresentation().ok_or("no image data")?;
-    let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("no bitmap")?;
-    let png = unsafe {
-        rep.representationUsingType_properties(
-            NSBitmapImageFileType::PNG,
-            &objc2_foundation::NSDictionary::new(),
-        )
-    }
-    .ok_or("PNG encoding failed")?;
-    std::fs::write(path, png.to_vec()).map_err(|e| e.to_string())
-}
-
-/// Render each tab of the settings window to a PNG for the README:
-/// `<dir>/<tab>-<light|dark>.png`, 2x, on a transparent canvas with rounded
-/// corners and a soft shadow. Meant to run against a demo config (see
-/// `scripts/screenshots-macos.sh`).
-pub fn write_screenshots(dir: &str) -> Result<(), String> {
-    use objc2_app_kit::{
-        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSShadow,
-    };
-    use objc2_foundation::{NSDate, NSRunLoop};
-
-    let mtm = MainThreadMarker::new().ok_or("must run on the main thread")?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    show_at(None);
-    let window = WINDOW.with(|w| w.borrow().clone()).ok_or("no window")?;
-    let settle = || {
-        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.25));
-    };
-
-    for dark in [true, false] {
-        let name = unsafe {
-            if dark {
-                NSAppearanceNameDarkAqua
-            } else {
-                NSAppearanceNameAqua
-            }
-        };
-        window.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
-        for (tab, label) in ["settings", "reminders", "history", "about"]
-            .iter()
-            .enumerate()
-        {
-            FIELDS.with(|f| {
-                if let Some(fields) = f.borrow().as_ref() {
-                    fields.tab.setSelectedSegment(tab as isize);
-                }
-            });
-            // A hover bubble on the History chart makes for a better picture.
-            HOVER.with(|h| h.set((tab == 2).then_some(3)));
-            apply_tab(false);
-            refresh();
-            settle();
-
-            // The window's frame view, not just its content: that includes the
-            // window background (dark or light) and the traffic lights.
-            let content = window.contentView().ok_or("no content view")?;
-            let view = unsafe { content.superview() }.unwrap_or(content);
-            let bounds = view.bounds();
-            let rep = view
-                .bitmapImageRepForCachingDisplayInRect(bounds)
-                .ok_or("could not create a bitmap")?;
-            view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
-
-            // Canvas: the window plus a margin for the shadow, all at 2x.
-            let (margin, radius, scale) = (28.0, 14.0, 2.0);
-            let canvas = NSSize::new(
-                (bounds.size.width + 2.0 * margin) * scale,
-                (bounds.size.height + 2.0 * margin) * scale,
-            );
-            let body = NSRect::new(
-                NSPoint::new(margin * scale, margin * scale),
-                NSSize::new(bounds.size.width * scale, bounds.size.height * scale),
-            );
-            let rep_for_draw = rep.clone();
-            let draw = block2::RcBlock::new(move |_rect: NSRect| {
-                let shape = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                    body,
-                    radius * scale,
-                    radius * scale,
-                );
-                // Shadow first, from an opaque copy of the window's outline.
-                objc2_app_kit::NSGraphicsContext::saveGraphicsState_class();
-                let shadow = NSShadow::new();
-                shadow.setShadowColor(Some(&NSColor::blackColor().colorWithAlphaComponent(0.35)));
-                shadow.setShadowBlurRadius(22.0 * scale);
-                shadow.setShadowOffset(NSSize::new(0.0, -8.0 * scale));
-                shadow.set();
-                NSColor::blackColor().setFill();
-                shape.fill();
-                objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
-                // Then the window itself, clipped to the rounded rectangle.
-                objc2_app_kit::NSGraphicsContext::saveGraphicsState_class();
-                shape.addClip();
-                rep_for_draw.drawInRect(body);
-                objc2_app_kit::NSGraphicsContext::restoreGraphicsState_class();
-                objc2::runtime::Bool::YES
-            });
-            let image = NSImage::imageWithSize_flipped_drawingHandler(canvas, false, &draw);
-            write_png(
-                &image,
-                &format!("{dir}/{label}-{}.png", if dark { "dark" } else { "light" }),
-            )?;
-        }
-    }
-    let _ = mtm;
-    Ok(())
-}
-
-/// Write the disk image background as `path` (1x) and `…@2x.png` (retina).
-pub fn write_dmg_background(path: &str, unsigned: bool) -> Result<(), String> {
-    write_png(&dmg_background_image(1.0, unsigned), path)?;
-    let retina = path.trim_end_matches(".png").to_string() + "@2x.png";
-    write_png(&dmg_background_image(2.0, unsigned), &retina)
-}
-
 /// "14 dec" for a `YYYY-MM-DD` key.
 fn day_label(date: &str) -> String {
-    match history::parse_date(date) {
-        Some(d) => i18n::fill(
-            i18n::t().fmt_day_month,
-            &[
-                ("d", d.day().to_string()),
-                (
-                    "m",
-                    i18n::t().months_short[d.month() as usize - 1].to_string(),
-                ),
-            ],
-        ),
-        None => date.to_string(),
-    }
+    history::parse_date(date).map_or_else(|| date.to_string(), |d| history::day_label(d, i18n::t()))
 }
 
 /// Ask for the three numbers of a day (drank, snoozed, dismissed) and store
@@ -867,9 +555,10 @@ fn edit_day(date: &str, current: [u32; 3]) {
     let mtm = MainThreadMarker::new().expect("alerts run on the main thread");
     let s = i18n::t();
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(
-        &s.edit_day_title.replace("{}", &day_label(date)),
-    ));
+    alert.setMessageText(&NSString::from_str(&i18n::subst(
+        s.edit_day_title,
+        &day_label(date),
+    )));
     alert.setInformativeText(&NSString::from_str(s.edit_day_info));
     unsafe { alert.setIcon(Some(&droplet_image(64.0))) };
     alert.addButtonWithTitle(&NSString::from_str(s.button_save));
@@ -1546,7 +1235,6 @@ fn show_at(top_left: Option<NSPoint>) {
             test_label: settings_ui.test_label,
             test_button: settings_ui.test_button,
             skip_away: reminders_ui.skip_away,
-            skip_meetings: reminders_ui.skip_meetings,
             tray: settings_ui.tray,
             goal_value: reminders_ui.goal_value,
             goal_stepper: reminders_ui.goal_stepper,
@@ -1591,7 +1279,7 @@ fn build_settings_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView)
             .unwrap();
         (
             cfg.interval_secs as f64 / 60.0,
-            config::is_autostart_installed(),
+            crate::autostart::is_autostart_installed(),
             cfg.sound,
             cfg.weekly_summary,
             cfg.tray_style.clone(),
@@ -1827,7 +1515,6 @@ struct RemindersUi {
     goal_stepper: Retained<NSStepper>,
     stop_goal: Retained<NSSwitch>,
     skip_away: Retained<NSSwitch>,
-    skip_meetings: Retained<NSSwitch>,
     pickers: Vec<SlotControls>,
 }
 
@@ -2004,27 +1691,16 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
     page.addSubview(&quiet_card);
 
     // ----- when to hold reminders back -----
-    let (away_on, meetings_on) = {
-        let cfg = APP
-            .get()
-            .expect("app state initialised")
-            .config
-            .lock()
-            .unwrap();
-        (cfg.skip_when_away, cfg.skip_in_meetings)
-    };
+    let away_on = APP
+        .get()
+        .expect("app state initialised")
+        .config
+        .lock()
+        .unwrap()
+        .skip_when_away;
     let skip_card = card(mtm, MARGIN, BOTTOM, CARD_W, SKIP_H);
     let skip_box = skip_card.contentView().expect("box content view");
-    let skip_away = switch_row(mtm, &skip_box, target, s.skip_away, 1.5 * ROW_H, away_on);
-    let skip_meetings = switch_row(
-        mtm,
-        &skip_box,
-        target,
-        s.skip_meetings,
-        0.5 * ROW_H,
-        meetings_on,
-    );
-    add_separator(mtm, &skip_box, ROW_H);
+    let skip_away = switch_row(mtm, &skip_box, target, s.skip_away, 0.5 * ROW_H, away_on);
     page.addSubview(&skip_card);
 
     RemindersUi {
@@ -2032,7 +1708,6 @@ fn build_reminders_page(mtm: MainThreadMarker, target: &AnyObject, page: &NSView
         goal_stepper,
         stop_goal,
         skip_away,
-        skip_meetings,
         pickers,
     }
 }
@@ -2166,44 +1841,14 @@ fn diagnostics_text() -> String {
     let os = NSProcessInfo::processInfo()
         .operatingSystemVersionString()
         .to_string();
-    let cfg = APP.get().map(|a| a.config.lock().unwrap().clone());
-    let mut lines = vec![
-        format!("Water {}", env!("CARGO_PKG_VERSION")),
+    crate::view::diagnostics_text(
         format!("macOS {os} ({})", std::env::consts::ARCH),
-        format!(
-            "language: {} (UI {})",
-            cfg.as_ref().map_or("?", |c| c.language.as_str()),
-            i18n::choice()
-        ),
-        format!(
+        vec![format!(
             "notifications denied: {}",
             crate::notify::notifications_denied()
-        ),
-        format!("login item: {}", config::is_autostart_installed()),
-    ];
-    if let Some(c) = cfg {
-        lines.push(format!(
-            "interval: {} min, goal: {}",
-            c.interval_secs / 60,
-            c.goal
-        ));
-        lines.push(format!(
-            "quiet slots: {}, skip away: {}, skip meetings: {}, stop at goal: {}",
-            c.quiet_hours.len(),
-            c.skip_when_away,
-            c.skip_in_meetings,
-            c.stop_at_goal
-        ));
-        lines.push(format!(
-            "dock: {}, tray: {}, weekly summary: {}",
-            c.show_in_dock, c.tray_style, c.weekly_summary
-        ));
-        lines.push(format!(
-            "days with data: {}",
-            crate::store::global().lock().unwrap().day_count()
-        ));
-    }
-    lines.join("\n")
+        )],
+        |c| vec![format!("dock: {}, tray: {}", c.show_in_dock, c.tray_style)],
+    )
 }
 
 /// Small caption above a card, with its top edge at `top`.
@@ -2723,17 +2368,11 @@ fn caption(glasses: u32) -> String {
 
 /// "🔥 7 day streak", or nothing while there is no streak.
 fn streak_text() -> String {
-    let Some(app) = APP.get() else {
-        return String::new();
-    };
-    let goal = app.config.lock().unwrap().goal;
-    let stored = crate::store::global().lock().unwrap().load();
-    let days = history::streak(&stored.drank, &stored.goals, goal, history::today());
-    let s = i18n::t();
-    match days {
-        0 => String::new(),
-        1 => format!("🔥 {}", s.streak_one.replace("{}", "1")),
-        n => format!("🔥 {}", s.streak_many.replace("{}", &n.to_string())),
+    let text = crate::view::streak_text();
+    if text.is_empty() {
+        text
+    } else {
+        format!("🔥 {text}")
     }
 }
 
@@ -2919,13 +2558,13 @@ fn apply_interval() {
         cfg.interval_secs = interval_secs;
         cfg.save();
     }
-    let mut timer = state.timer.lock().unwrap();
+    let mut timer = state.timer_mut();
     timer.interval = interval_secs;
     timer.remaining = interval_secs;
 }
 
 fn apply_options() {
-    let Some((autostart, sound, stop_at_goal, weekly, away, meetings)) = FIELDS.with(|holder| {
+    let Some((autostart, sound, stop_at_goal, weekly, away)) = FIELDS.with(|holder| {
         holder.borrow().as_ref().map(|fields| {
             (
                 fields.autostart.state() == NSControlStateValueOn,
@@ -2933,7 +2572,6 @@ fn apply_options() {
                 fields.stop_goal.state() == NSControlStateValueOn,
                 fields.weekly.state() == NSControlStateValueOn,
                 fields.skip_away.state() == NSControlStateValueOn,
-                fields.skip_meetings.state() == NSControlStateValueOn,
             )
         })
     }) else {
@@ -2941,28 +2579,20 @@ fn apply_options() {
     };
 
     let state = APP.get().expect("app state initialised");
-    let (autostart_changed, newly_skipping_meetings) = {
+    let autostart_changed = {
         let mut cfg = state.config.lock().unwrap();
         let changed = cfg.autostart != autostart;
         cfg.sound = sound;
         cfg.stop_at_goal = stop_at_goal;
         cfg.weekly_summary = weekly;
-        let newly_skipping_meetings = meetings && !cfg.skip_in_meetings;
         cfg.skip_when_away = away;
-        cfg.skip_in_meetings = meetings;
         cfg.autostart = autostart;
         cfg.save();
-        (changed, newly_skipping_meetings)
+        changed
     };
 
-    // Meeting detection also reads the calendar: ask for access when it is
-    // switched on (macOS shows its prompt once).
-    if newly_skipping_meetings {
-        crate::presence::request_calendar_access();
-    }
-
     if autostart_changed {
-        if let Err(err) = config::set_autostart(autostart) {
+        if let Err(err) = crate::autostart::set_autostart(autostart) {
             eprintln!("could not update login item: {err}");
         }
     }

@@ -145,7 +145,6 @@ pub struct Strings {
     pub hist_prev: &'static str,
     pub hist_next: &'static str,
     pub skip_away: &'static str,
-    pub skip_meetings: &'static str,
     pub settings_tray: &'static str,
     pub settings_dock: &'static str,
     pub dock_menu_only: &'static str,
@@ -289,7 +288,6 @@ static IT: Strings = Strings {
     hist_prev: "Periodo precedente",
     hist_next: "Periodo successivo",
     skip_away: "Salta se sono assente",
-    skip_meetings: "Salta durante le riunioni",
     settings_tray: "Icona nella barra",
     settings_dock: "Mostra l'app in",
     dock_menu_only: "Barra dei menu",
@@ -433,7 +431,6 @@ static EN: Strings = Strings {
     hist_prev: "Previous period",
     hist_next: "Next period",
     skip_away: "Skip when I'm away",
-    skip_meetings: "Skip during meetings",
     settings_tray: "Menu bar icon",
     settings_dock: "Show app in",
     dock_menu_only: "Menu bar",
@@ -577,7 +574,6 @@ static FR: Strings = Strings {
     hist_prev: "Période précédente",
     hist_next: "Période suivante",
     skip_away: "Ignorer si je suis absent",
-    skip_meetings: "Ignorer pendant les réunions",
     settings_tray: "Icône de la barre",
     settings_dock: "Afficher l'app dans",
     dock_menu_only: "Barre des menus",
@@ -721,7 +717,6 @@ static DE: Strings = Strings {
     hist_prev: "Voriger Zeitraum",
     hist_next: "Nächster Zeitraum",
     skip_away: "Bei Abwesenheit pausieren",
-    skip_meetings: "In Besprechungen pausieren",
     settings_tray: "Menüleisten-Symbol",
     settings_dock: "App anzeigen in",
     dock_menu_only: "Menüleiste",
@@ -865,7 +860,6 @@ static ES: Strings = Strings {
     hist_prev: "Periodo anterior",
     hist_next: "Periodo siguiente",
     skip_away: "Omitir si estoy ausente",
-    skip_meetings: "Omitir durante reuniones",
     settings_tray: "Icono en la barra",
     settings_dock: "Mostrar la app en",
     dock_menu_only: "Barra de menús",
@@ -1009,7 +1003,6 @@ static PT: Strings = Strings {
     hist_prev: "Período anterior",
     hist_next: "Próximo período",
     skip_away: "Pular quando estou ausente",
-    skip_meetings: "Pular durante reuniões",
     settings_tray: "Ícone na barra",
     settings_dock: "Mostrar o app em",
     dock_menu_only: "Barra de menus",
@@ -1153,7 +1146,6 @@ static NL: Strings = Strings {
     hist_prev: "Vorige periode",
     hist_next: "Volgende periode",
     skip_away: "Sla over als ik weg ben",
-    skip_meetings: "Sla over tijdens vergaderingen",
     settings_tray: "Menubalkicoon",
     settings_dock: "Toon app in",
     dock_menu_only: "Menubalk",
@@ -1297,7 +1289,6 @@ static PL: Strings = Strings {
     hist_prev: "Poprzedni okres",
     hist_next: "Następny okres",
     skip_away: "Pomiń, gdy mnie nie ma",
-    skip_meetings: "Pomiń podczas spotkań",
     settings_tray: "Ikona na pasku menu",
     settings_dock: "Pokaż aplikację w",
     dock_menu_only: "Pasek menu",
@@ -1441,7 +1432,6 @@ static RU: Strings = Strings {
     hist_prev: "Предыдущий период",
     hist_next: "Следующий период",
     skip_away: "Пропускать, когда меня нет",
-    skip_meetings: "Пропускать во время встреч",
     settings_tray: "Значок в меню",
     settings_dock: "Показывать в",
     dock_menu_only: "Меню",
@@ -1563,7 +1553,6 @@ static JA: Strings = Strings {
     hist_prev: "前の期間",
     hist_next: "次の期間",
     skip_away: "離席中は通知しない",
-    skip_meetings: "会議中は通知しない",
     settings_tray: "メニューバーのアイコン",
     settings_dock: "アプリの表示先",
     dock_menu_only: "メニューバー",
@@ -1685,7 +1674,6 @@ static ZH: Strings = Strings {
     hist_prev: "上一周期",
     hist_next: "下一周期",
     skip_away: "离开时跳过",
-    skip_meetings: "会议期间跳过",
     settings_tray: "菜单栏图标",
     settings_dock: "App 显示位置",
     dock_menu_only: "菜单栏",
@@ -1830,13 +1818,29 @@ fn detect() -> &'static Strings {
     }
 }
 
-/// Fill `{placeholders}` of a date pattern.
+/// Fill `{placeholders}` of a date pattern. A translation with a wrong
+/// placeholder is caught instead of silently rendering "{d2}" to the user.
 pub fn fill(pattern: &str, values: &[(&str, String)]) -> String {
     let mut text = pattern.to_string();
     for (name, value) in values {
         text = text.replace(&format!("{{{name}}}"), value);
     }
+    check_placeholders(pattern, &text);
     text
+}
+
+/// Replace the single `{}` placeholder of a string like "Glasses today: {}".
+pub fn subst(pattern: &str, value: &str) -> String {
+    let text = pattern.replacen("{}", value, 1);
+    check_placeholders(pattern, &text);
+    text
+}
+
+fn check_placeholders(pattern: &str, filled: &str) {
+    if filled.contains('{') || filled.contains('}') {
+        eprintln!("i18n: unfilled placeholder in {pattern:?} -> {filled:?}");
+        debug_assert!(false, "unfilled placeholder in {pattern:?} -> {filled:?}");
+    }
 }
 
 /// "1 glass" / "8 glasses": a count with the right singular or plural for the

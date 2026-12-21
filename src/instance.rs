@@ -78,8 +78,23 @@ const PORT: u16 = 47_911;
 
 #[cfg(windows)]
 fn ask_running_copy_to_show_settings() {
-    if let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", 0)) {
-        let _ = socket.send_to(b"show-settings", ("127.0.0.1", PORT));
+    // The running copy may not be listening yet (it is still starting up):
+    // ping until it acknowledges, for about two seconds.
+    let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", 0)) else {
+        return;
+    };
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
+    let mut ack = [0u8; 8];
+    for _ in 0..8 {
+        if socket
+            .send_to(b"show-settings", ("127.0.0.1", PORT))
+            .is_err()
+        {
+            return;
+        }
+        if socket.recv_from(&mut ack).is_ok() {
+            return;
+        }
     }
 }
 
@@ -91,8 +106,9 @@ pub fn listen() {
     };
     std::thread::spawn(move || {
         let mut buf = [0u8; 32];
-        while let Ok((n, _)) = socket.recv_from(&mut buf) {
+        while let Ok((n, from)) = socket.recv_from(&mut buf) {
             if &buf[..n] == b"show-settings" {
+                let _ = socket.send_to(b"ok", from);
                 crate::menu_action("settings");
             }
         }
