@@ -19,7 +19,7 @@
 ## 0.2.1
 
 - A styled installer disk image: background with the droplet and an arrow, big icons laid out for drag-and-drop, the app's icon on the volume.
-- README rewritten with screenshots (light and dark), plus `scripts/screenshots.sh` to regenerate them.
+- README rewritten with screenshots (light and dark), plus `scripts/screenshots-macos.sh` to regenerate them.
 
 ## 0.2.0
 

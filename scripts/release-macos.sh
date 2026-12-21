@@ -5,14 +5,14 @@
 # Unsigned by default (fine for your own Macs). To distribute to other people:
 #   SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 #   NOTARY_PROFILE=water-notary \
-#   ./scripts/release.sh
+#   ./scripts/release-macos.sh
 #
 # NOTARY_PROFILE is a keychain profile created once with:
 #   xcrun notarytool store-credentials water-notary --apple-id <id> --team-id <TEAMID>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-./scripts/build-app.sh
+./scripts/build-app-macos.sh
 
 APP="Water.app"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
@@ -22,7 +22,7 @@ mkdir -p "$DIST"
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   echo "Signing with: $SIGN_IDENTITY"
   codesign --force --deep --options runtime --timestamp \
-    --entitlements scripts/Water.entitlements \
+    --entitlements scripts/Water-macos.entitlements \
     --sign "$SIGN_IDENTITY" "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
 else
@@ -44,7 +44,7 @@ make_pretty_dmg() {
   local unsigned=()
   [[ -z "${SIGN_IDENTITY:-}" ]] && unsigned=(--unsigned)
   target/release/water --write-dmg-background "$work/background.png" "${unsigned[@]}" || return 1
-  "$venv/bin/dmgbuild" -s scripts/dmg-settings.py \
+  "$venv/bin/dmgbuild" -s scripts/dmg-settings-macos.py \
     -D app="$APP" -D background="$work/background.png" \
     -D icon="$APP/Contents/Resources/Water.icns" \
     "Water" "$DMG"

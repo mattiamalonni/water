@@ -584,7 +584,7 @@ pub fn set_app_icon(mtm: MainThreadMarker) {
     unsafe { NSApp(mtm).setApplicationIconImage(Some(&app_icon_image())) };
 }
 
-/// Render the app icon to a PNG file (used by `scripts/build-app.sh` to make
+/// Render the app icon to a PNG file (used by `scripts/build-app-macos.sh` to make
 /// the bundle's icon from the same drawing as everything else).
 pub fn write_icon_png(path: &str) -> Result<(), String> {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
@@ -624,7 +624,7 @@ fn confirm_reset() {
 /// Background of the installer disk image, `k` times 660×400 points: sky
 /// gradient, soft waves, the droplet, a title and an arrow from the app to the
 /// Applications folder. The icons themselves are placed by Finder on top, at
-/// (170, 215) and (490, 215) from the top left (see `scripts/dmg-settings.py`).
+/// (170, 215) and (490, 215) from the top left (see `scripts/dmg-settings-macos.py`).
 /// Anything important stays above the bottom ~70 points: Finder windows may
 /// show a path bar and status bar over them.
 fn dmg_background_image(k: f64, unsigned: bool) -> Retained<NSImage> {
@@ -742,7 +742,7 @@ fn write_png(image: &NSImage, path: &str) -> Result<(), String> {
 /// Render each tab of the settings window to a PNG for the README:
 /// `<dir>/<tab>-<light|dark>.png`, 2x, on a transparent canvas with rounded
 /// corners and a soft shadow. Meant to run against a demo config (see
-/// `scripts/screenshots.sh`).
+/// `scripts/screenshots-macos.sh`).
 pub fn write_screenshots(dir: &str) -> Result<(), String> {
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
