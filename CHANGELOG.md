@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- **Windows.** Fixed the flickering banner, choppy window dragging and high CPU with the settings window open. The artwork now advances once per animation frame instead of on every view rebuild, its image is reused between frames so WinUI does not re-decode it, and the droplet's coverage is cached (a frame went from ~30 ms to ~2 ms). The rendered picture is unchanged.
+
 ## 0.3.0
 
 - **Windows (preview).** A native WinUI 3 app: tray icon and menu, toast notifications with the same buttons, start at login, away/camera detection, and a settings window with the same four tabs, the seasonal banners and both secrets. The installer includes the Windows App Runtime. The menu bar icon style and the Dock option stay Mac-only. Installer and zip are built by CI.
