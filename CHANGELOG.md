@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- **Windows.** Removed the remaining flicker from the animated settings banner: the next frame is decoded in a hidden image and then swapped in already decoded, so WinUI never shows a blank frame.
+
 ## 0.3.1
 
 - **Windows.** Fixed the flickering banner, choppy window dragging and high CPU with the settings window open. The artwork now advances once per animation frame instead of on every view rebuild, its image is reused between frames so WinUI does not re-decode it, and the droplet's coverage is cached (a frame went from ~30 ms to ~2 ms). The rendered picture is unchanged.
