@@ -52,10 +52,6 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <string>public.app-category.healthcare-fitness</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 mattiamalonni. MIT License.</string>
-    <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Water can skip reminders while you are in a meeting on your calendar.</string>
-    <key>NSCalendarsUsageDescription</key>
-    <string>Water can skip reminders while you are in a meeting on your calendar.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

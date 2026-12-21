@@ -39,7 +39,7 @@ Native on macOS and Windows, written in Rust. No network, no accounts, no tracki
 
 - Reminders at the interval you choose, with buttons right on the banner: *I drank*, *snooze*, *dismiss*.
 - **Quiet hours**, as many as you need, per weekday, overnight ranges included.
-- **Skips by itself** while you are away (screen locked or idle) or in a meeting (camera on, or a calendar event with other people), then sends a single reminder when you are back.
+- **Skips by itself** while you are away (screen locked or idle), then sends a single reminder when you are back.
 - **Pause** from the menu: 1 hour, 2 hours, until tomorrow, or until you resume.
 
 **Your numbers, at a glance**
@@ -67,11 +67,11 @@ Water needs **macOS 13 or later** (Apple silicon).
 
 ### Windows (preview)
 
-Download `Water-<version>-windows-x64.exe` (installer, no administrator rights needed) or the `.zip` from the latest release. Water lives in the system tray (the icon may be tucked under the **^** arrow; click it to open the settings, right-click for the menu, and the tooltip shows today's count). The settings window is a native Windows 11 (WinUI 3) window with the same four tabs as on the Mac, and reminders are Windows notifications with the same three buttons. Everything ships in the installer, including the Windows App Runtime, so there is nothing else to install. Same history, goal, quiet hours, 11 languages and easter eggs; the "menu bar icon" and "Dock" options and calendar-based meeting detection are Mac-only. The installer is not signed, so SmartScreen asks for confirmation (*More info → Run anyway*).
+Download `Water-<version>-windows-x64.exe` (installer, no administrator rights needed) or the `.zip` from the latest release. Water lives in the system tray (the icon may be tucked under the **^** arrow; click it to open the settings, right-click for the menu, and the tooltip shows today's count). The settings window is a native Windows 11 (WinUI 3) window with the same four tabs as on the Mac, and reminders are Windows notifications with the same three buttons. Everything ships in the installer, including the Windows App Runtime, so there is nothing else to install. Same history, goal, quiet hours, 11 languages and easter eggs; the "menu bar icon" and "Dock" options options are Mac-only. The installer is not signed, so SmartScreen asks for confirmation (*More info → Run anyway*).
 
 ## Privacy
 
-Water has no network code at all. Your settings and history live in two small files on your computer (`config.json` and `history.sqlite`, in `~/Library/Application Support/water/` on a Mac and `%APPDATA%\\water\\` on Windows); *History → Erase all history* clears the history. The optional "skip during meetings" feature only checks whether a camera is running and whether a calendar event with other people is happening now. Details in [PRIVACY.md](PRIVACY.md).
+Water has no network code at all. Your settings and history live in two small files on your computer (`config.json` and `history.sqlite`, in `~/Library/Application Support/water/` on a Mac and `%APPDATA%\\water\\` on Windows); *History → Erase all history* clears the history. Details in [PRIVACY.md](PRIVACY.md).
 
 ## Build from source
 

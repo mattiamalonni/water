@@ -4,8 +4,9 @@
 //! after it was closed builds a fresh component.
 
 use crate::{
-    APP, art,
+    APP,
     config::{self, Config, QuietSlot},
+    festive,
     history::{self, Period},
     i18n, store,
 };
@@ -71,7 +72,6 @@ pub enum Message {
     Goal(Option<f64>),
     StopAtGoal(bool),
     SkipAway(bool),
-    SkipMeetings(bool),
     QuietTime {
         slot: usize,
         end: bool,
@@ -130,7 +130,7 @@ impl Component for SettingsWindow {
 
     fn create(_input: &(), context: &ComponentContext<Self>) -> Self {
         let (glasses, goal, animate) = banner_state();
-        let first = art::banner_image(glasses, goal, animate);
+        let first = festive::banner_image(glasses, goal, animate);
         Self {
             tab: Tab::Settings,
             period: Period::Week,
@@ -155,8 +155,8 @@ impl Component for SettingsWindow {
                 // next one. WinUI keeps displaying a decoded source while we
                 // swap, so there is no blank frame between animations.
                 let (glasses, goal, animate) = banner_state();
-                art::advance(animate);
-                let next = art::banner_image(glasses, goal, animate);
+                festive::advance(animate);
+                let next = festive::banner_image(glasses, goal, animate);
                 self.banner = std::mem::replace(&mut self.pending, next);
                 self.timer = Some(context.set_timeout(frame_delay(), Message::Tick));
             }
@@ -201,7 +201,7 @@ impl Component for SettingsWindow {
                         changed
                     };
                     if changed {
-                        let mut timer = app.timer.lock().unwrap();
+                        let mut timer = app.timer_mut();
                         timer.interval = secs;
                         timer.remaining = secs;
                     }
@@ -219,7 +219,7 @@ impl Component for SettingsWindow {
             }
             Message::Autostart(on) => {
                 if with_config(|c| std::mem::replace(&mut c.autostart, on) != on) == Some(true) {
-                    if let Err(err) = config::set_autostart(on) {
+                    if let Err(err) = crate::autostart::set_autostart(on) {
                         crate::win_log(&format!("could not update the login item: {err}"));
                     }
                 }
@@ -245,9 +245,6 @@ impl Component for SettingsWindow {
             }
             Message::StopAtGoal(on) => with_config(|c| c.stop_at_goal = on).unwrap_or_default(),
             Message::SkipAway(on) => with_config(|c| c.skip_when_away = on).unwrap_or_default(),
-            Message::SkipMeetings(on) => {
-                with_config(|c| c.skip_in_meetings = on).unwrap_or_default()
-            }
             Message::QuietTime { slot, end, index } => {
                 if let Some(index) = index {
                     let minutes = time_options(None)[index.min(95)];
@@ -567,7 +564,7 @@ fn header(window: &SettingsWindow, context: &mut ViewContext<SettingsWindow>) ->
         .stretch(Stretch::Fill)
         .width(WIDTH)
         .height(HEADER_H);
-    let streak = streak_text();
+    let streak = crate::view::streak_text();
     let caption = StackPanel::new()
         .vertical_alignment(VerticalAlignment::Bottom)
         .horizontal_alignment(HorizontalAlignment::Center)
@@ -591,21 +588,6 @@ fn header(window: &SettingsWindow, context: &mut ViewContext<SettingsWindow>) ->
         }))
         .content(Grid::new().children((loading, picture, caption)))
         .into()
-}
-
-fn streak_text() -> String {
-    let Some(app) = APP.get() else {
-        return String::new();
-    };
-    let goal = app.config.lock().unwrap().goal;
-    let stored = store::global().lock().unwrap().load();
-    let days = history::streak(&stored.drank, &stored.goals, goal, history::today());
-    let s = i18n::t();
-    match days {
-        0 => String::new(),
-        1 => s.streak_one.replace("{}", "1"),
-        n => s.streak_many.replace("{}", &n.to_string()),
-    }
 }
 
 // ---------- Settings tab ----------
@@ -753,19 +735,10 @@ fn reminders_tab(context: &mut ViewContext<SettingsWindow>) -> Vec<View> {
                 switch(cfg.stop_at_goal, context.callback(Message::StopAtGoal)),
             ),
         ]),
-        card(vec![
-            row(
-                s.skip_away,
-                switch(cfg.skip_when_away, context.callback(Message::SkipAway)),
-            ),
-            row(
-                s.skip_meetings,
-                switch(
-                    cfg.skip_in_meetings,
-                    context.callback(Message::SkipMeetings),
-                ),
-            ),
-        ]),
+        card(vec![row(
+            s.skip_away,
+            switch(cfg.skip_when_away, context.callback(Message::SkipAway)),
+        )]),
         heading(s.quiet_title),
     ];
 
@@ -1132,9 +1105,9 @@ impl SettingsWindow {
             .on_pointer_pressed(context.callback(|_: PointerEventInfo| Message::PokeDrop))
             .content(
                 Image::new()
-                    .source_data(art::about_drop_image(sx, sy))
-                    .width(art::ABOUT_SIZE as f64)
-                    .height(art::ABOUT_SIZE as f64),
+                    .source_data(festive::about_drop_image(sx, sy))
+                    .width(festive::ABOUT_SIZE as f64)
+                    .height(festive::ABOUT_SIZE as f64),
             );
         vec![
             droplet.into(),
@@ -1194,35 +1167,9 @@ impl SettingsWindow {
 }
 
 fn diagnostics_text() -> String {
-    let cfg = APP.get().map(|a| a.config.lock().unwrap().clone());
-    let mut lines = vec![
-        format!("Water {}", env!("CARGO_PKG_VERSION")),
+    crate::view::diagnostics_text(
         format!("Windows ({})", std::env::consts::ARCH),
-        format!(
-            "language: {} (UI {})",
-            cfg.as_ref().map_or("?", |c| c.language.as_str()),
-            i18n::choice()
-        ),
-        format!("login item: {}", config::is_autostart_installed()),
-    ];
-    if let Some(c) = cfg {
-        lines.push(format!(
-            "interval: {} min, goal: {}",
-            c.interval_secs / 60,
-            c.goal
-        ));
-        lines.push(format!(
-            "quiet slots: {}, skip away: {}, skip meetings: {}, stop at goal: {}",
-            c.quiet_hours.len(),
-            c.skip_when_away,
-            c.skip_in_meetings,
-            c.stop_at_goal
-        ));
-        lines.push(format!("weekly summary: {}", c.weekly_summary));
-        lines.push(format!(
-            "days with data: {}",
-            store::global().lock().unwrap().day_count()
-        ));
-    }
-    lines.join("\n")
+        Vec::new(),
+        |_| Vec::new(),
+    )
 }

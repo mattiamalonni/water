@@ -176,7 +176,7 @@ pub fn remind(glasses: u32, sound: bool) {
 
 /// One-off congratulation when today's target is reached.
 pub fn goal_reached(goal: u32, sound: bool) {
-    let body = i18n::t().notify_goal.replace("{}", &i18n::glasses(goal));
+    let body = i18n::subst(i18n::t().notify_goal, &i18n::glasses(goal));
     show(i18n::t().notify_title, &body, sound, false);
 }
 

@@ -116,19 +116,7 @@ pub fn build(
         .map(|i| {
             let title = match period {
                 Period::Year => s.months[i].to_string(),
-                _ => {
-                    let day = match period {
-                        Period::Week => start + Duration::days(i as i64),
-                        _ => start + Duration::days(i as i64),
-                    };
-                    crate::i18n::fill(
-                        s.fmt_day_month,
-                        &[
-                            ("d", day.day().to_string()),
-                            ("m", s.months_short[day.month() as usize - 1].to_string()),
-                        ],
-                    )
-                }
+                _ => day_label(start + Duration::days(i as i64), s),
             };
             let (label, first_day) = match period {
                 Period::Week => (s.weekdays[i].to_string(), start + Duration::days(i as i64)),
@@ -313,6 +301,17 @@ pub fn week_summary(
             .count() as u32,
         previous_total: last.drank,
     }
+}
+
+/// "14 dec": a day in the current language.
+pub fn day_label(day: Date, s: &Strings) -> String {
+    crate::i18n::fill(
+        s.fmt_day_month,
+        &[
+            ("d", day.day().to_string()),
+            ("m", s.months_short[day.month() as usize - 1].to_string()),
+        ],
+    )
 }
 
 #[cfg(test)]

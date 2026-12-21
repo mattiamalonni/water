@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- **Removed meeting detection.** The "skip during meetings" option (camera and calendar) is gone, along with the calendar permission and the EventKit dependency. Skipping while you are away (screen locked or idle) stays. An old `skip_in_meetings` entry in `config.json` is ignored.
+- Fixed "pause until tomorrow" and the resume time shown around a daylight-saving change.
+- The weekly summary now catches up if Water was closed or paused on Sunday evening, instead of being skipped.
+- Reading or writing `config.json` or the history can no longer fail silently: the problem is logged and shown in the About page's diagnostics.
+- Windows: launching Water a second time reliably brings up the running copy's settings, even while it is still starting.
+- `config.json` records a `schema_version`, so future releases can migrate it explicitly.
+- Lighter on the battery: the countdown no longer wakes up every second; it sleeps until something is due (at most a minute). The binary is also about 8% smaller.
+- Source tree: `mac/` and `win/` now have the same files (`app`, `autostart`, `festive`, `notify`, `presence`, `settings`).
+- Dev-only hooks (fake presence, forced seasons, guided checks) are no longer in the shipped binary; they live behind the `devtools` feature.
+
 ## 0.3.2
 
 - **Windows.** Removed the remaining flicker from the animated settings banner: the next frame is decoded in a hidden image and then swapped in already decoded, so WinUI never shows a blank frame.

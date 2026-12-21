@@ -1,16 +1,13 @@
 use serde::{Deserialize, Serialize};
-#[cfg(target_os = "macos")]
-use std::process::Command;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 pub const DEFAULT_INTERVAL_SECS: u64 = 30 * 60;
+/// Version of the `config.json` layout; see `Config::load`.
+pub const SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_GOAL: u32 = 8;
 pub const MIN_GOAL: u32 = 1;
 pub const MAX_GOAL: u32 = 30;
 pub const SNOOZE_SECS: u64 = 5 * 60;
-/// Label of the LaunchAgent that versions before 0.2 installed.
-#[cfg(target_os = "macos")]
-const LEGACY_LAUNCH_LABEL: &str = "com.water.reminder";
 
 /// Every day of the week (bit 0 = Monday … bit 6 = Sunday).
 pub const ALL_DAYS: u8 = 0b0111_1111;
@@ -41,12 +38,15 @@ impl QuietSlot {
         } else if self.start > self.end {
             (minute >= self.start && on(weekday)) || (minute < self.end && on(weekday + 6))
         } else {
-            false
+            // start == end means "all day" (00:00 → 00:00 is the natural way
+            // to draw that in the UI), not an empty slot.
+            on(weekday)
         }
     }
 }
 
-/// Self-test hook: pretend it is Sunday evening once.
+/// Dev-only hook: pretend the week's recap is due once.
+#[cfg(feature = "devtools")]
 pub static FORCE_SUMMARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub const MAX_QUIET_SLOTS: usize = 3;
@@ -54,6 +54,10 @@ pub const MAX_QUIET_SLOTS: usize = 3;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Layout of this file. Bumped when a release changes what the fields
+    /// mean; `load` migrates older files (see `SCHEMA_VERSION`).
+    #[serde(default = "u32::default")]
+    pub schema_version: u32,
     /// Seconds between two reminders.
     pub interval_secs: u64,
     /// Glasses logged today.
@@ -73,8 +77,6 @@ pub struct Config {
     /// Hold reminders back while the screen is locked, asleep or idle, and
     /// deliver one when the user is back.
     pub skip_when_away: bool,
-    /// Same, during calls (camera on) and calendar meetings.
-    pub skip_in_meetings: bool,
     /// Also show the app in the Dock (otherwise: menu bar only, and the Dock
     /// icon appears just while the settings are open).
     pub show_in_dock: bool,
@@ -83,7 +85,8 @@ pub struct Config {
     pub tray_style: String,
     /// Send a weekly summary on Sunday evening.
     pub weekly_summary: bool,
-    /// Date the last weekly summary went out (so it is sent once a week).
+    /// Monday (`YYYY-MM-DD`) of the last week whose summary went out. Older
+    /// versions stored the send date there; `load` converts it.
     pub last_summary: String,
     /// Time ranges during which reminders are skipped.
     pub quiet_hours: Vec<QuietSlot>,
@@ -112,6 +115,7 @@ struct LegacyHistory {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            schema_version: SCHEMA_VERSION,
             interval_secs: DEFAULT_INTERVAL_SECS,
             glasses: 0,
             day: today(),
@@ -121,7 +125,6 @@ impl Default for Config {
             goal: DEFAULT_GOAL,
             stop_at_goal: false,
             skip_when_away: true,
-            skip_in_meetings: false,
             show_in_dock: false,
             tray_style: "count".into(),
             weekly_summary: true,
@@ -181,6 +184,25 @@ impl Config {
         if !crate::i18n::CHOICES.contains(&cfg.language.as_str()) {
             cfg.language = "auto".into();
         }
+        // Schema 0 (no version field, up to 0.3.x) kept the send date in
+        // `last_summary`; the conversion below is that migration. Files from
+        // a newer release are read as far as they make sense and saved back
+        // with the version this build understands.
+        if cfg.schema_version > SCHEMA_VERSION {
+            eprintln!(
+                "config written by a newer Water (schema {}); unknown settings may be dropped",
+                cfg.schema_version
+            );
+        }
+        cfg.schema_version = SCHEMA_VERSION;
+        // Older versions stored the *send date* here. Turn it into the week
+        // key we use now, so a config written by 0.3.x does not get a second
+        // recap right after the upgrade. A fresh install is treated as if
+        // this week's recap had already gone out: nothing to recap yet.
+        cfg.last_summary = match crate::history::parse_date(&cfg.last_summary) {
+            Some(date) => week_key(date),
+            None => week_key(crate::history::today()),
+        };
         // Move history out of an older config file into the database, once.
         if !legacy.history.is_empty() || !legacy.snoozes.is_empty() || !legacy.dismissals.is_empty()
         {
@@ -244,16 +266,32 @@ impl Config {
         self.goal_silences_reminders() || self.in_quiet_hours()
     }
 
-    /// Sunday evening, not yet sent this week, and not during quiet hours.
-    pub fn weekly_summary_due(&self) -> bool {
+    /// The Sunday of the week whose recap is due, if any. It normally goes
+    /// out Sunday evening, but one missed because the app was closed, paused
+    /// or in quiet hours is caught up later in the week.
+    pub fn summary_week_end(&self) -> Option<time::Date> {
+        #[cfg(feature = "devtools")]
         if FORCE_SUMMARY.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            return true;
+            let today = crate::history::today();
+            return Some(if today.weekday() == time::Weekday::Sunday {
+                today
+            } else {
+                last_sunday(today)
+            });
         }
-        self.weekly_summary
-            && now_weekday() == 6
-            && now_minutes() >= 18 * 60
-            && self.last_summary != today()
-            && !self.in_quiet_hours()
+        if !self.weekly_summary || self.last_summary.is_empty() {
+            return None;
+        }
+        let today = crate::history::today();
+        let sunday = if today.weekday() == time::Weekday::Sunday && now_minutes() >= 18 * 60 {
+            today
+        } else {
+            last_sunday(today)
+        };
+        if self.last_summary == week_key(sunday) || self.in_quiet_hours() {
+            return None;
+        }
+        Some(sunday)
     }
 
     /// Correct all three counts of any day. Zero removes the entry; today's
@@ -321,15 +359,31 @@ impl Config {
     pub fn save(&mut self) {
         self.sync_history();
         if let Some(parent) = Self::path().parent() {
-            let _ = fs::create_dir_all(parent);
+            if let Err(err) = fs::create_dir_all(parent) {
+                crate::report_persistence_error("the config directory", err);
+            }
         }
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            // Write beside the real file and rename over it: readers (and a
-            // crash halfway) never see a half-written config.
-            let path = Self::path();
-            let tmp = path.with_extension("json.tmp");
-            if fs::write(&tmp, json).is_ok() && fs::rename(&tmp, &path).is_err() {
+        let json = match serde_json::to_string_pretty(self) {
+            Ok(json) => json,
+            Err(err) => {
+                crate::report_persistence_error("config.json", err);
+                return;
+            }
+        };
+        // Write beside the real file and rename over it: readers (and a
+        // crash halfway) never see a half-written config.
+        let path = Self::path();
+        let tmp = path.with_extension("json.tmp");
+        match fs::write(&tmp, json) {
+            Ok(()) => {
+                if let Err(err) = fs::rename(&tmp, &path) {
+                    let _ = fs::remove_file(&tmp);
+                    crate::report_persistence_error("config.json", err);
+                }
+            }
+            Err(err) => {
                 let _ = fs::remove_file(&tmp);
+                crate::report_persistence_error("config.json", err);
             }
         }
     }
@@ -350,22 +404,36 @@ pub fn now_weekday() -> u8 {
     local_now().weekday().number_days_from_monday()
 }
 
-/// The next 08:00 local time, as a point in time.
-pub fn tomorrow_morning() -> std::time::SystemTime {
-    let now = local_now();
-    let at_eight = now.replace_time(time::Time::from_hms(8, 0, 0).unwrap());
-    let target = if now < at_eight {
-        at_eight
-    } else {
-        at_eight + time::Duration::days(1)
-    };
-    target.into()
+/// Monday of the week containing `date`: the key kept in `last_summary`.
+pub fn week_key(date: time::Date) -> String {
+    (date - time::Duration::days(date.weekday().number_days_from_monday() as i64)).to_string()
 }
 
-/// "14:30" in local time.
+/// Sunday of the last completed week (or `date` itself when it is Sunday).
+fn last_sunday(date: time::Date) -> time::Date {
+    date - time::Duration::days(date.weekday().number_days_from_monday() as i64 + 1)
+}
+
+/// 08:00 local time *tomorrow*, as a point in time. Calendar arithmetic, not
+/// "now + 24 h": the latter is an hour off across a daylight-saving change.
+pub fn tomorrow_morning() -> std::time::SystemTime {
+    let tomorrow = local_now()
+        .date()
+        .next_day()
+        .expect("the day after today exists");
+    let wall = tomorrow.with_time(time::Time::from_hms(8, 0, 0).expect("08:00 is a valid time"));
+    // Use the offset in force at 08:00 tomorrow, not the one right now.
+    let offset = time::UtcOffset::local_offset_at(wall.assume_utc())
+        .unwrap_or_else(|_| local_now().offset());
+    wall.assume_offset(offset).into()
+}
+
+/// "14:30" in local time, using the offset in force at that instant (a pause
+/// can end on the other side of a daylight-saving change).
 pub fn clock_text(at: std::time::SystemTime) -> String {
-    let offset = local_now().offset();
-    let local = time::OffsetDateTime::from(at).to_offset(offset);
+    let utc = time::OffsetDateTime::from(at);
+    let offset = time::UtcOffset::local_offset_at(utc).unwrap_or_else(|_| local_now().offset());
+    let local = utc.to_offset(offset);
     format!("{:02}:{:02}", local.hour(), local.minute())
 }
 
@@ -373,54 +441,6 @@ pub fn today() -> String {
     let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     now.date().to_string()
 }
-
-#[cfg(target_os = "macos")]
-fn legacy_agent_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Library/LaunchAgents")
-        .join(format!("{LEGACY_LAUNCH_LABEL}.plist"))
-}
-
-/// Remove the LaunchAgent an older version wrote, so the app does not start
-/// twice. Returns true when there was one (the caller then re-registers the
-/// login item the supported way if the user had it on).
-#[cfg(target_os = "macos")]
-pub fn migrate_legacy_autostart() -> bool {
-    let path = legacy_agent_path();
-    if !path.exists() {
-        return false;
-    }
-    let _ = Command::new("launchctl").arg("unload").arg(&path).output();
-    let _ = fs::remove_file(&path);
-    true
-}
-
-/// Is Water registered as a login item?
-#[cfg(target_os = "macos")]
-pub fn is_autostart_installed() -> bool {
-    use objc2_service_management::{SMAppService, SMAppServiceStatus};
-    let service = unsafe { SMAppService::mainAppService() };
-    let status = unsafe { service.status() };
-    status == SMAppServiceStatus::Enabled
-}
-
-/// Register or remove Water as a login item (System Settings → General →
-/// Login Items lists it, so the user can also switch it off there).
-#[cfg(target_os = "macos")]
-pub fn set_autostart(enabled: bool) -> Result<(), String> {
-    use objc2_service_management::SMAppService;
-    let service = unsafe { SMAppService::mainAppService() };
-    let result = if enabled {
-        unsafe { service.registerAndReturnError() }
-    } else {
-        unsafe { service.unregisterAndReturnError() }
-    };
-    result.map_err(|err| err.localizedDescription().to_string())
-}
-
-#[cfg(windows)]
-pub use crate::win_autostart::{is_autostart_installed, set_autostart};
 
 #[cfg(test)]
 mod tests {
@@ -453,14 +473,13 @@ mod tests {
         );
         assert!(!night.contains(7 * 60, MON) && !night.contains(12 * 60, MON));
 
-        assert!(
-            !QuietSlot {
-                start: 60,
-                end: 60,
-                days: ALL_DAYS
-            }
-            .contains(60, MON)
-        );
+        // Equal ends cover the whole day on the chosen weekdays.
+        let whole_day = QuietSlot {
+            start: 60,
+            end: 60,
+            days: ALL_DAYS,
+        };
+        assert!(whole_day.contains(60, MON) && whole_day.contains(23 * 60, SUN));
     }
 
     #[test]
@@ -507,5 +526,31 @@ mod tests {
         assert_eq!(cfg.glasses, 0);
         assert_eq!(crate::store::global().lock().unwrap().day_count(), 0);
         assert!(cfg.pending_reminder.is_none());
+    }
+
+    #[test]
+    fn week_keys_and_last_sunday() {
+        let wed = time::Date::from_calendar_date(2026, time::Month::December, 16).unwrap();
+        assert_eq!(week_key(wed), "2026-12-14");
+        assert_eq!(last_sunday(wed).to_string(), "2026-12-13");
+        let sun = time::Date::from_calendar_date(2026, time::Month::December, 20).unwrap();
+        assert_eq!(week_key(sun), "2026-12-14");
+    }
+
+    #[test]
+    fn tomorrow_morning_is_within_a_day_or_two() {
+        let now = std::time::SystemTime::now();
+        let wake = tomorrow_morning();
+        let gap = wake.duration_since(now).unwrap();
+        assert!(gap > std::time::Duration::from_secs(60 * 60 * 8 - 60 * 60));
+        assert!(gap < std::time::Duration::from_secs(60 * 60 * 33));
+        assert_eq!(clock_text(wake), "08:00");
+    }
+
+    #[test]
+    fn config_without_schema_version_deserializes_as_version_zero() {
+        let cfg: Config = serde_json::from_str(r#"{"goal": 6}"#).unwrap();
+        assert_eq!((cfg.goal, cfg.schema_version), (6, 0));
+        assert_eq!(Config::default().schema_version, SCHEMA_VERSION);
     }
 }

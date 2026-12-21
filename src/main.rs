@@ -10,6 +10,7 @@ mod icon;
 mod instance;
 mod season;
 mod store;
+mod view;
 
 // The parts that talk to the operating system live in `mac/` and `win/`: one
 // implementation per platform, same function names. Re-exported at the root so
@@ -17,31 +18,20 @@ mod store;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{festive, notify, presence, settings};
+pub use mac::{app as mac_app, autostart, festive, notify, presence, settings};
 
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::{app as win_app, art, autostart as win_autostart, notify, presence, settings};
+pub use win::{app as win_app, autostart, festive, notify, presence, settings};
 
 use config::{Config, SNOOZE_SECS};
-#[cfg(target_os = "macos")]
-use objc2::MainThreadMarker;
-#[cfg(target_os = "macos")]
-use objc2_app_kit::{NSApp, NSApplicationActivationPolicy};
 use std::{
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime},
-};
-#[cfg(target_os = "macos")]
-use tao::{
-    event::{Event, StartCause},
-    event_loop::{ControlFlow, EventLoopBuilder},
-};
-#[cfg(target_os = "macos")]
-use tray_icon::{
-    TrayIcon, TrayIconBuilder,
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
 
 #[derive(Debug, Clone)]
@@ -70,8 +60,8 @@ pub struct TimerState {
     pub remaining: u64,
     pub interval: u64,
     pub pause: Pause,
-    /// A reminder came due while the user was away or in a meeting; deliver
-    /// one as soon as they are back.
+    /// A reminder came due while the user was away; deliver one as soon as
+    /// they are back.
     pub owed: bool,
 }
 
@@ -81,26 +71,70 @@ impl TimerState {
     }
 }
 
-/// Everything in the tray menu that changes at run time.
-#[cfg(target_os = "macos")]
-struct Ui {
-    tray: TrayIcon,
-    status: MenuItem,
-    drink: MenuItem,
-    undo: MenuItem,
-    snooze: MenuItem,
-    pause_menu: Submenu,
-    /// 1 hour, 2 hours, until tomorrow, until resumed.
-    pause_items: [MenuItem; 4],
-    resume: MenuItem,
-    prefs: MenuItem,
-    quit: MenuItem,
-}
-
 #[derive(Debug)]
 pub struct AppState {
     pub config: Mutex<Config>,
     pub timer: Mutex<TimerState>,
+}
+
+impl AppState {
+    /// Lock the countdown for changing it: the timer thread is woken when the
+    /// guard goes away, because it sleeps until the next deadline and must
+    /// recompute it. Read-only access can use `timer` directly.
+    pub fn timer_mut(&self) -> TimerGuard<'_> {
+        TimerGuard(self.timer.lock().unwrap())
+    }
+}
+
+pub struct TimerGuard<'a>(std::sync::MutexGuard<'a, TimerState>);
+
+impl std::ops::Deref for TimerGuard<'_> {
+    type Target = TimerState;
+    fn deref(&self) -> &TimerState {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TimerGuard<'_> {
+    fn deref_mut(&mut self) -> &mut TimerState {
+        &mut self.0
+    }
+}
+
+impl Drop for TimerGuard<'_> {
+    fn drop(&mut self) {
+        let (poked, wake) = &TIMER_WAKE;
+        *poked.lock().unwrap() = true;
+        wake.notify_all();
+    }
+}
+
+static TIMER_WAKE: (Mutex<bool>, std::sync::Condvar) =
+    (Mutex::new(false), std::sync::Condvar::new());
+
+/// Sleep for up to `limit`; `true` if the countdown was changed meanwhile.
+fn sleep_until_poked(limit: Duration) -> bool {
+    let (poked, wake) = &TIMER_WAKE;
+    let guard = poked.lock().unwrap();
+    let (mut guard, _) = wake.wait_timeout_while(guard, limit, |p| !*p).unwrap();
+    std::mem::take(&mut *guard)
+}
+
+/// Seconds until the timer thread has something to do: the minute tick, the
+/// end of a pause, or the next whole minute of the countdown (the status line
+/// shows minutes) / the reminder itself.
+fn next_wait(timer: &TimerState, now: SystemTime, since_minute: u64) -> u64 {
+    let to_minute = 60u64.saturating_sub(since_minute).max(1);
+    let own = match timer.pause {
+        Pause::Manual => u64::MAX,
+        Pause::Until(end) => end.duration_since(now).map_or(1, |d| d.as_secs() + 1),
+        Pause::Off => match timer.remaining {
+            0 => 1,
+            r if r % 60 == 0 => 60,
+            r => r % 60,
+        },
+    };
+    to_minute.min(own).max(1)
 }
 
 pub static APP: OnceLock<Arc<AppState>> = OnceLock::new();
@@ -115,10 +149,20 @@ pub fn emit(event: UserEvent) {
 }
 
 fn main() {
+    // A panic in a release build aborts without a message; on Windows there is
+    // no console at all. Keep a trace where the user (or support) can find it.
+    std::panic::set_hook(Box::new(|info| {
+        let message = format!("Water panicked: {info}");
+        #[cfg(windows)]
+        win_log(&message);
+        #[cfg(not(windows))]
+        eprintln!("{message}");
+    }));
+
     #[cfg(target_os = "macos")]
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
-    if let Some(code) = build_tool(&args) {
+    if let Some(code) = mac_app::build_tool(&args) {
         std::process::exit(code);
     }
     // One copy at a time; held until the process ends.
@@ -152,17 +196,17 @@ fn main() {
     }
 
     #[cfg(target_os = "macos")]
-    run_mac_loop();
+    mac_app::run();
     #[cfg(windows)]
     win_app::run();
 }
 
-/// The countdown: one thread that wakes every second and tells the main loop
-/// what is due.
+/// The countdown: one thread that sleeps until something is due (at most a
+/// minute) and tells the main loop what it is.
 fn spawn_timer() {
     // macOS may stretch sleeps of idle background apps (App Nap), so the
-    // countdown must not assume "one loop = one second": it advances by the
-    // wall-clock time that really passed. That also means a reminder that came
+    // countdown must not assume "one sleep = what I asked for": it advances by
+    // the wall-clock time that really passed. That also means a reminder that came
     // due while the Mac was asleep fires right after wake-up.
     keep_timer_accurate();
     std::thread::Builder::new()
@@ -171,7 +215,16 @@ fn spawn_timer() {
             let mut last = SystemTime::now();
             let mut since_minute = 0;
             loop {
-                std::thread::sleep(Duration::from_secs(1));
+                let wait = {
+                    let timer = APP.get().unwrap().timer.lock().unwrap();
+                    next_wait(&timer, SystemTime::now(), since_minute)
+                };
+                if sleep_until_poked(Duration::from_secs(wait)) {
+                    // The countdown was changed: time that passed so far
+                    // belongs to the old state.
+                    last = SystemTime::now();
+                    continue;
+                }
                 let now = SystemTime::now();
                 let whole = match now.duration_since(last) {
                     Ok(elapsed) => elapsed.as_secs(),
@@ -223,205 +276,13 @@ fn spawn_timer() {
                 } else {
                     timer.remaining -= whole;
                     // Keep the "next reminder in N min" line current.
-                    if timer.remaining % 60 == 0 {
+                    if timer.remaining % 60 == 0 || whole >= 60 {
                         emit(UserEvent::Refresh);
                     }
                 }
             }
         })
         .unwrap();
-}
-
-#[cfg(target_os = "macos")]
-fn run_mac_loop() {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-    let sink_proxy = proxy.clone();
-    let _ = SINK.set(Box::new(move |event| {
-        let _ = sink_proxy.send_event(event);
-    }));
-
-    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
-        emit(UserEvent::Menu(event.id.0.clone()));
-    })));
-
-    spawn_timer();
-
-    let mut ui: Option<Ui> = None;
-
-    event_loop.run(move |event, _target, control_flow| {
-        *control_flow = ControlFlow::Wait;
-
-        if let Event::NewEvents(StartCause::Init) = &event {
-            #[cfg(target_os = "macos")]
-            let mtm = MainThreadMarker::new().expect("main thread");
-            #[cfg(target_os = "macos")]
-            {
-                // LSUIElement-style behaviour: no Dock icon, no app menu.
-                // Menu bar only, unless the user also wants the Dock icon.
-                let in_dock = APP.get().unwrap().config.lock().unwrap().show_in_dock;
-                NSApp(mtm).setActivationPolicy(if in_dock {
-                    NSApplicationActivationPolicy::Regular
-                } else {
-                    NSApplicationActivationPolicy::Accessory
-                });
-                settings::set_app_icon(mtm);
-                // Older versions started at login through a LaunchAgent.
-                if config::migrate_legacy_autostart() {
-                    let wanted = APP.get().unwrap().config.lock().unwrap().autostart;
-                    if wanted {
-                        if let Err(err) = config::set_autostart(true) {
-                            eprintln!("could not register the login item: {err}");
-                        }
-                    }
-                }
-            }
-            // First launch: explain before the system asks for notification access.
-            if APP.get().unwrap().config.lock().unwrap().first_run {
-                #[cfg(target_os = "macos")]
-                settings::welcome(mtm);
-                #[cfg(windows)]
-                settings::welcome();
-            }
-            #[cfg(target_os = "macos")]
-            notify::init(mtm);
-            #[cfg(windows)]
-            notify::init();
-            instance::listen();
-            if std::env::var_os("WATER_SELFTEST").is_some() {
-                spawn_selftest();
-            }
-            // Guided checks that need a person: see `spawn_guided_checks`.
-            if let Some(mode) = std::env::var_os("WATER_CHECK") {
-                spawn_guided_checks(mode.to_string_lossy().into_owned());
-            }
-
-            let s = i18n::t();
-            let status = MenuItem::with_id("status", s.status.replace("{}", "0"), false, None);
-            let drink = MenuItem::with_id("drink", s.menu_drink, true, None);
-            let undo = MenuItem::with_id("undo", s.menu_undo, false, None);
-            let snooze = MenuItem::with_id("snooze", s.menu_snooze, true, None);
-            let pause_items = [
-                MenuItem::with_id("pause_1h", s.pause_1h, true, None),
-                MenuItem::with_id("pause_2h", s.pause_2h, true, None),
-                MenuItem::with_id("pause_tomorrow", s.pause_tomorrow, true, None),
-                MenuItem::with_id("pause_manual", s.pause_manual, true, None),
-            ];
-            let resume = MenuItem::with_id("resume", s.pause_resume, false, None);
-            let pause_menu = Submenu::with_items(
-                s.menu_pause,
-                true,
-                &[
-                    &pause_items[0],
-                    &pause_items[1],
-                    &pause_items[2],
-                    &pause_items[3],
-                    &PredefinedMenuItem::separator(),
-                    &resume,
-                ],
-            )
-            .expect("build pause menu");
-            let prefs = MenuItem::with_id("settings", s.menu_settings, true, None);
-            let quit = MenuItem::with_id("quit", s.menu_quit, true, None);
-
-            let menu = Menu::new();
-            menu.append_items(&[
-                &status,
-                &drink,
-                &undo,
-                &snooze,
-                &pause_menu,
-                &PredefinedMenuItem::separator(),
-                &prefs,
-                &quit,
-            ])
-            .expect("build tray menu");
-
-            let builder = TrayIconBuilder::new().with_menu(Box::new(menu));
-            // macOS tints a black-and-alpha template to match the menu bar;
-            // other trays get the coloured drop.
-            #[cfg(target_os = "macos")]
-            let builder = builder.with_icon_templated(icon::droplet());
-            #[cfg(not(target_os = "macos"))]
-            let builder = builder.with_icon(icon::droplet_color());
-            let tray = builder
-                .with_tooltip(s.tray_tooltip)
-                .build()
-                .expect("create menu bar icon");
-
-            ui = Some(Ui {
-                tray,
-                status,
-                drink,
-                undo,
-                snooze,
-                pause_menu,
-                pause_items,
-                resume,
-                prefs,
-                quit,
-            });
-            sync_ui(ui.as_ref());
-        }
-
-        match event {
-            Event::UserEvent(UserEvent::Menu(id)) => {
-                match run_action(&id) {
-                    After::Quit => {
-                        *control_flow = ControlFlow::Exit;
-                        return;
-                    }
-                    After::Settings => settings::show(),
-                    After::Nothing => {}
-                }
-                sync_ui(ui.as_ref());
-            }
-            Event::UserEvent(UserEvent::Tick) => {
-                on_tick();
-                sync_ui(ui.as_ref());
-            }
-            Event::UserEvent(UserEvent::LanguageChanged) => {
-                let s = i18n::t();
-                notify::register_categories();
-                if let Some(ui) = &ui {
-                    ui.drink.set_text(s.menu_drink);
-                    ui.undo.set_text(s.menu_undo);
-                    ui.snooze.set_text(s.menu_snooze);
-                    ui.prefs.set_text(s.menu_settings);
-                    ui.quit.set_text(s.menu_quit);
-                    ui.pause_menu.set_text(s.menu_pause);
-                    ui.pause_items[0].set_text(s.pause_1h);
-                    ui.pause_items[1].set_text(s.pause_2h);
-                    ui.pause_items[2].set_text(s.pause_tomorrow);
-                    ui.pause_items[3].set_text(s.pause_manual);
-                    ui.resume.set_text(s.pause_resume);
-                    let _ = ui.tray.set_tooltip(Some(s.tray_tooltip));
-                }
-                sync_ui(ui.as_ref());
-            }
-            // Clicking the Dock icon: bring up the settings.
-            Event::Reopen { .. } => settings::show(),
-            Event::UserEvent(UserEvent::Presence) => {
-                debug_log(&format!(
-                    "presence: away={} camera_or_calendar_meeting={}",
-                    presence::is_away(),
-                    presence::in_meeting()
-                ));
-            }
-            Event::UserEvent(UserEvent::Minute) => {
-                on_minute();
-                sync_ui(ui.as_ref());
-            }
-            Event::UserEvent(UserEvent::Refresh) => {
-                sync_ui(ui.as_ref());
-            }
-            Event::LoopDestroyed => {
-                let state = APP.get().unwrap();
-                state.config.lock().unwrap().save();
-            }
-            _ => {}
-        }
-    });
 }
 
 /// What the caller still has to do after `run_action`.
@@ -449,7 +310,7 @@ pub fn run_action(id: &str) -> After {
                 notify::goal_reached(goal, sound);
             }
             // Just drank: the next reminder is a full interval away.
-            let mut timer = state.timer.lock().unwrap();
+            let mut timer = state.timer_mut();
             timer.remaining = timer.interval;
             timer.owed = false;
         }
@@ -460,7 +321,7 @@ pub fn run_action(id: &str) -> After {
         "snooze" => {
             let state = APP.get().unwrap();
             state.config.lock().unwrap().record_snooze();
-            let mut timer = state.timer.lock().unwrap();
+            let mut timer = state.timer_mut();
             timer.remaining = SNOOZE_SECS;
             timer.owed = false;
         }
@@ -476,7 +337,7 @@ pub fn run_action(id: &str) -> After {
         "pause_manual" => set_pause(Pause::Manual),
         "resume" => {
             let state = APP.get().unwrap();
-            let mut timer = state.timer.lock().unwrap();
+            let mut timer = state.timer_mut();
             timer.pause = Pause::Off;
             timer.remaining = timer.interval;
         }
@@ -495,12 +356,15 @@ pub fn on_tick() {
         if cfg.roll_day() {
             cfg.save();
         }
-        (cfg.reminders_silenced(), user_unavailable(&cfg))
+        (
+            cfg.reminders_silenced(),
+            cfg.skip_when_away && presence::is_away(),
+        )
     };
     if silenced {
         // Quiet hours and a met goal are skipped for good.
     } else if held_back {
-        state.timer.lock().unwrap().owed = true;
+        state.timer_mut().owed = true;
     } else {
         deliver_reminder();
     }
@@ -512,37 +376,6 @@ pub fn on_minute() {
     deliver_owed_reminder();
 }
 
-/// Build-time helpers that render artwork and exit: `--write-icon out.png` (the
-/// app icon) and `--write-dmg-background out.png [--unsigned]` (the installer
-/// art). Returns an exit code when one of them ran.
-#[cfg(target_os = "macos")]
-fn build_tool(args: &[String]) -> Option<i32> {
-    if let [_, flag, path] = args {
-        if flag == "--write-icon" {
-            return Some(match settings::write_icon_png(path) {
-                Ok(()) => 0,
-                Err(err) => {
-                    eprintln!("could not write icon: {err}");
-                    1
-                }
-            });
-        }
-    }
-    if let [_, flag, path, rest @ ..] = args {
-        if flag == "--write-dmg-background" {
-            let unsigned = rest.iter().any(|a| a == "--unsigned");
-            return Some(match settings::write_dmg_background(path, unsigned) {
-                Ok(()) => 0,
-                Err(err) => {
-                    eprintln!("could not write background: {err}");
-                    1
-                }
-            });
-        }
-    }
-    None
-}
-
 /// "Glasses today: 5 / 8  ·  next in 12 min", the tray menu's first line.
 pub fn status_line() -> String {
     let state = APP.get().unwrap();
@@ -551,50 +384,20 @@ pub fn status_line() -> String {
     let s = i18n::t();
     let next = match timer.pause {
         Pause::Manual => s.paused.to_string(),
-        Pause::Until(end) => s
-            .status_paused_until
-            .replace("{}", &config::clock_text(end)),
+        Pause::Until(end) => i18n::subst(s.status_paused_until, &config::clock_text(end)),
         Pause::Off if cfg.reminders_silenced() => s.status_quiet.to_string(),
-        Pause::Off => s
-            .status_next
-            .replace("{}", &timer.remaining.div_ceil(60).max(1).to_string()),
+        Pause::Off => i18n::subst(
+            s.status_next,
+            &timer.remaining.div_ceil(60).max(1).to_string(),
+        ),
     };
     let line = format!(
         "{}  ·  {}",
-        s.status
-            .replace("{}", &format!("{} / {}", cfg.glasses, cfg.goal)),
+        i18n::subst(s.status, &format!("{} / {}", cfg.glasses, cfg.goal)),
         next
     );
     debug_log(&format!("status: {line}"));
     line
-}
-
-#[cfg(target_os = "macos")]
-fn sync_ui(ui: Option<&Ui>) {
-    settings::refresh();
-    let Some(ui) = ui else { return };
-    let state = APP.get().unwrap();
-    let cfg = state.config.lock().unwrap();
-    let timer = state.timer.lock().unwrap();
-    match cfg.tray_style.as_str() {
-        "icon" => ui.tray.set_title(None::<&str>),
-        "progress" => ui
-            .tray
-            .set_title(Some(format!("{}/{}", cfg.glasses, cfg.goal))),
-        _ => ui.tray.set_title(Some(cfg.glasses.to_string())),
-    }
-    ui.undo.set_enabled(cfg.glasses > 0);
-    let (paused, glasses) = (timer.paused(), cfg.glasses);
-    drop((cfg, timer));
-    let _ = glasses;
-    ui.status.set_text(status_line());
-    ui.resume.set_enabled(paused);
-}
-
-/// The user is away from the Mac or in a meeting, and asked not to be
-/// interrupted then.
-fn user_unavailable(cfg: &Config) -> bool {
-    (cfg.skip_when_away && presence::is_away()) || (cfg.skip_in_meetings && presence::in_meeting())
 }
 
 /// Show the reminder banner (the previous one, if still there, counts as
@@ -622,10 +425,10 @@ fn deliver_owed_reminder() {
     }
     let ready = {
         let cfg = state.config.lock().unwrap();
-        !cfg.reminders_silenced() && !user_unavailable(&cfg)
+        !cfg.reminders_silenced() && !(cfg.skip_when_away && presence::is_away())
     };
     if ready {
-        let mut timer = state.timer.lock().unwrap();
+        let mut timer = state.timer_mut();
         timer.owed = false;
         timer.remaining = timer.interval;
         drop(timer);
@@ -634,34 +437,36 @@ fn deliver_owed_reminder() {
 }
 
 fn set_pause(pause: Pause) {
-    APP.get().unwrap().timer.lock().unwrap().pause = pause;
+    APP.get().unwrap().timer_mut().pause = pause;
 }
 
-/// Sunday evening: a short recap of the week, once.
+/// Sunday evening (or the next chance we get): a short recap of the week, once.
 fn send_weekly_summary_if_due() {
     let state = APP.get().unwrap();
     let (text, sound) = {
         let mut cfg = state.config.lock().unwrap();
-        if !cfg.weekly_summary_due() {
+        let Some(sunday) = cfg.summary_week_end() else {
             return;
-        }
+        };
         let s = i18n::t();
         let days = store::global().lock().unwrap().load();
-        let summary =
-            history::week_summary(&days.drank, &days.goals, cfg.goal, history::today(), s);
+        let summary = history::week_summary(&days.drank, &days.goals, cfg.goal, sunday, s);
         let diff = summary.total as i64 - summary.previous_total as i64;
         let delta = if diff > 0 {
             format!("+{diff}")
         } else {
             diff.to_string()
         };
-        let text = s
-            .summary_body
-            .replace("{total}", &summary.total.to_string())
-            .replace("{avg}", &format!("{:.1}", summary.average))
-            .replace("{days}", &summary.days_at_goal.to_string())
-            .replace("{delta}", &delta);
-        cfg.last_summary = config::today();
+        let text = i18n::fill(
+            s.summary_body,
+            &[
+                ("total", summary.total.to_string()),
+                ("avg", format!("{:.1}", summary.average)),
+                ("days", summary.days_at_goal.to_string()),
+                ("delta", delta),
+            ],
+        );
+        cfg.last_summary = config::week_key(sunday);
         cfg.save();
         (text, cfg.sound)
     };
@@ -724,16 +529,50 @@ pub fn win_log(message: &str) {
     }
 }
 
-/// Printed to stderr only when WATER_SELFTEST is set.
+#[cfg(feature = "devtools")]
+/// Printed to stderr only when a dev check is running.
 pub fn debug_log(message: &str) {
     if std::env::var_os("WATER_SELFTEST").is_some() || std::env::var_os("WATER_CHECK").is_some() {
         eprintln!("SELFTEST {message}");
     }
 }
 
+#[cfg(not(feature = "devtools"))]
+pub fn debug_log(_message: &str) {}
+
+/// Set when a write to config.json or history.sqlite failed. Shown in the
+/// About tab's diagnostics; the error itself is logged at most once an hour.
+static STORAGE_DEGRADED: AtomicBool = AtomicBool::new(false);
+static LAST_PERSIST_ERROR: AtomicU64 = AtomicU64::new(0);
+
+pub fn storage_degraded() -> bool {
+    STORAGE_DEGRADED.load(Ordering::Relaxed)
+}
+
+/// Report a persistence failure instead of swallowing it. The app keeps
+/// running with whatever it has in memory, but the user can see what happened.
+pub fn report_persistence_error(what: &str, err: impl std::fmt::Display) {
+    STORAGE_DEGRADED.store(true, Ordering::Relaxed);
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let last = LAST_PERSIST_ERROR.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 3600 {
+        return;
+    }
+    LAST_PERSIST_ERROR.store(now, Ordering::Relaxed);
+    let message = format!("could not save {what}: {err}");
+    #[cfg(windows)]
+    win_log(&message);
+    #[cfg(not(windows))]
+    eprintln!("{message}");
+}
+
 /// `WATER_SELFTEST=1 Water.app/Contents/MacOS/water` walks through the paths
 /// that are awkward to click by hand (tray menu, reminder outcomes, weekly
 /// summary) and logs what happened, then leaves the app running.
+#[cfg(feature = "devtools")]
 fn spawn_selftest() {
     use std::thread::sleep;
     std::thread::spawn(|| {
@@ -815,11 +654,7 @@ fn spawn_selftest() {
         emit(UserEvent::Minute);
         pause();
         snapshot("back again (owed delivered, timer full)");
-        debug_log(&format!(
-            "camera in use: {}, away: {}",
-            presence::in_meeting(),
-            presence::is_away()
-        ));
+        debug_log(&format!("away: {}", presence::is_away()));
 
         // Weekly summary, as if it were Sunday evening.
         config::FORCE_SUMMARY.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -832,33 +667,60 @@ fn spawn_selftest() {
 /// `WATER_CHECK=banner|presence` for the parts only a person can trigger:
 /// - `banner`: shows a real reminder every 20 seconds; press its buttons and
 ///   the log prints which one arrived and what it did to the counters.
-/// - `presence`: logs away / camera / calendar every 3 seconds; cover the
-///   camera, lock the screen or open a meeting event to see them flip.
+/// - `presence`: logs away/idle state every 3 seconds; lock the screen or stop
+///   touching input for a while to see it flip.
+#[cfg(feature = "devtools")]
 fn spawn_guided_checks(mode: String) {
     use std::thread::sleep;
-    std::thread::spawn(move || {
-        let state = APP.get().unwrap();
-        match mode.as_str() {
-            "banner" => loop {
-                {
-                    let state = APP.get().unwrap();
-                    let glasses = state.config.lock().unwrap().glasses;
-                    let (_, snoozes, dismissals) =
-                        store::global().lock().unwrap().day(&config::today());
-                    debug_log(&format!(
-                        "banner check: glasses={glasses} snoozes={snoozes} dismissals={dismissals}"
-                    ));
-                }
-                emit(UserEvent::Tick);
-                sleep(Duration::from_secs(20));
-            },
-            _ => loop {
-                // Presence calls touch EventKit, which must stay on the main
-                // thread: ask the main loop through a Minute-like event.
-                emit(UserEvent::Presence);
-                let _ = &state;
-                sleep(Duration::from_secs(3));
-            },
-        }
+    std::thread::spawn(move || match mode.as_str() {
+        "banner" => loop {
+            {
+                let state = APP.get().unwrap();
+                let glasses = state.config.lock().unwrap().glasses;
+                let (_, snoozes, dismissals) =
+                    store::global().lock().unwrap().day(&config::today());
+                debug_log(&format!(
+                    "banner check: glasses={glasses} snoozes={snoozes} dismissals={dismissals}"
+                ));
+            }
+            emit(UserEvent::Tick);
+            sleep(Duration::from_secs(20));
+        },
+        _ => loop {
+            emit(UserEvent::Presence);
+            sleep(Duration::from_secs(3));
+        },
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn timer(remaining: u64, pause: Pause) -> TimerState {
+        TimerState {
+            remaining,
+            interval: 1800,
+            pause,
+            owed: false,
+        }
+    }
+
+    #[test]
+    fn timer_sleeps_until_the_next_deadline() {
+        let now = SystemTime::now();
+        // Whole minutes left: wake each minute, but never past the minute tick.
+        assert_eq!(next_wait(&timer(1800, Pause::Off), now, 0), 60);
+        assert_eq!(next_wait(&timer(1800, Pause::Off), now, 45), 15);
+        // Part of a minute left: land on the minute boundary of the countdown.
+        assert_eq!(next_wait(&timer(125, Pause::Off), now, 0), 5);
+        assert_eq!(next_wait(&timer(30, Pause::Off), now, 0), 30);
+        assert_eq!(next_wait(&timer(0, Pause::Off), now, 0), 1);
+        // Paused: only the minute tick, or the end of the pause if sooner.
+        assert_eq!(next_wait(&timer(1800, Pause::Manual), now, 10), 50);
+        let soon = now + Duration::from_secs(20);
+        assert_eq!(next_wait(&timer(1800, Pause::Until(soon)), now, 0), 21);
+        let over = now - Duration::from_secs(5);
+        assert_eq!(next_wait(&timer(1800, Pause::Until(over)), now, 0), 1);
+    }
 }

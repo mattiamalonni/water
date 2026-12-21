@@ -25,6 +25,12 @@ pub struct Store {
     conn: Connection,
 }
 
+/// A failed write must not look like a successful one: flag it and log (once
+/// in a while) so the user can see it in the app's diagnostics/log.
+fn report(err: rusqlite::Error) {
+    crate::report_persistence_error("history.sqlite", err);
+}
+
 impl Store {
     fn init(conn: Connection) -> rusqlite::Result<Self> {
         // A tiny file written a few times an hour: the default rollback journal
@@ -52,62 +58,77 @@ impl Store {
 
     /// Make sure the row exists, then run one `UPDATE days SET <column> …`.
     fn touch(&self, day: &str, goal: Option<u32>) {
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "INSERT INTO days (day, goal) VALUES (?1, ?2) ON CONFLICT(day) DO NOTHING",
             params![day, goal],
-        );
+        ) {
+            report(err);
+        }
     }
 
     /// Rows with nothing counted are not worth keeping.
     fn prune(&self, day: &str) {
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "DELETE FROM days WHERE day = ?1 AND drank = 0 AND snoozed = 0 AND dismissed = 0",
             params![day],
-        );
+        ) {
+            report(err);
+        }
     }
 
     /// Glasses of a day (today's live counter is written through here). The
     /// goal is recorded so a later change of goal does not rewrite the past.
     pub fn set_drank(&self, day: &str, glasses: u32, goal: u32) {
         self.touch(day, Some(goal));
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "UPDATE days SET drank = ?2, goal = COALESCE(goal, ?3) WHERE day = ?1",
             params![day, glasses, goal],
-        );
+        ) {
+            report(err);
+        }
         self.prune(day);
     }
 
     pub fn add_snooze(&self, day: &str, goal: u32) {
         self.touch(day, Some(goal));
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "UPDATE days SET snoozed = snoozed + 1 WHERE day = ?1",
             params![day],
-        );
+        ) {
+            report(err);
+        }
     }
 
     pub fn add_dismissal(&self, day: &str, goal: u32) {
         self.touch(day, Some(goal));
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "UPDATE days SET dismissed = dismissed + 1 WHERE day = ?1",
             params![day],
-        );
+        ) {
+            report(err);
+        }
     }
 
     /// Correct all three numbers of a day at once.
     pub fn set_counts(&self, day: &str, drank: u32, snoozed: u32, dismissed: u32, goal: u32) {
         self.touch(day, Some(goal));
-        let _ = self.conn.execute(
+        if let Err(err) = self.conn.execute(
             "UPDATE days SET drank = ?2, snoozed = ?3, dismissed = ?4 WHERE day = ?1",
             params![day, drank, snoozed, dismissed],
-        );
+        ) {
+            report(err);
+        }
         self.prune(day);
     }
 
     pub fn erase_all(&self) {
-        let _ = self.conn.execute("DELETE FROM days", []);
+        if let Err(err) = self.conn.execute("DELETE FROM days", []) {
+            report(err);
+        }
     }
 
     /// (drank, snoozed, dismissed) of one day.
+    #[cfg(any(test, feature = "devtools"))]
     pub fn day(&self, day: &str) -> (u32, u32, u32) {
         self.conn
             .query_row(
@@ -126,11 +147,15 @@ impl Store {
 
     pub fn load(&self) -> Days {
         let mut days = Days::default();
-        let Ok(mut statement) = self
+        let mut statement = match self
             .conn
             .prepare("SELECT day, drank, snoozed, dismissed, goal FROM days ORDER BY day")
-        else {
-            return days;
+        {
+            Ok(statement) => statement,
+            Err(err) => {
+                report(err);
+                return days;
+            }
         };
         let rows = statement.query_map([], |r| {
             Ok((
@@ -166,8 +191,12 @@ impl Store {
         snoozed: &BTreeMap<String, u32>,
         dismissed: &BTreeMap<String, u32>,
     ) {
-        let Ok(tx) = self.conn.transaction() else {
-            return;
+        let tx = match self.conn.transaction() {
+            Ok(tx) => tx,
+            Err(err) => {
+                report(err);
+                return;
+            }
         };
         let mut all: BTreeMap<&String, (u32, u32, u32)> = BTreeMap::new();
         for (day, n) in drank {
@@ -180,16 +209,20 @@ impl Store {
             all.entry(day).or_default().2 = *n;
         }
         for (day, (d, s, x)) in all {
-            let _ = tx.execute(
+            if let Err(err) = tx.execute(
                 "INSERT INTO days (day, drank, snoozed, dismissed) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(day) DO UPDATE SET
                    drank = MAX(drank, excluded.drank),
                    snoozed = MAX(snoozed, excluded.snoozed),
                    dismissed = MAX(dismissed, excluded.dismissed)",
                 params![day, d, s, x],
-            );
+            ) {
+                report(err);
+            }
         }
-        let _ = tx.commit();
+        if let Err(err) = tx.commit() {
+            report(err);
+        }
     }
 }
 
@@ -207,12 +240,14 @@ pub fn global() -> &'static Mutex<Store> {
             return Mutex::new(Store::in_memory());
         }
         if let Some(parent) = db_path().parent() {
-            let _ = std::fs::create_dir_all(parent);
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                crate::report_persistence_error("the history directory", err);
+            }
         }
         match Store::open(&db_path()) {
             Ok(store) => Mutex::new(store),
             Err(err) => {
-                eprintln!("could not open the history database ({err}); keeping it in memory");
+                crate::report_persistence_error("history.sqlite (using memory for this run)", err);
                 Mutex::new(Store::in_memory())
             }
         }

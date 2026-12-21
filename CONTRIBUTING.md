@@ -20,7 +20,7 @@ Thanks for looking! Water is a small native macOS and Windows app (Rust). Before
 | `src/icon.rs` | The one droplet shape used by the menu bar, the UI and the app icon |
 | `src/instance.rs` | One running copy at a time |
 | `src/season.rs` | The season calendar and the secrets' state, shared by both platforms |
-| `src/mac/` | The macOS implementation: settings window (tabs, chart, dialogs, build-time renderers for app icon, installer background, README screenshots), away / camera / calendar detection, notifications and banner actions (UserNotifications), seasonal easter eggs for the settings banner (`festive.rs`; set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time — the names are at the top of the file) |
+| `src/mac/` | The macOS implementation: settings window (tabs, chart, dialogs, build-time renderers for app icon, installer background, README screenshots), away detection, notifications and banner actions (UserNotifications), seasonal easter eggs for the settings banner (`festive.rs`; set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time — the names are at the top of the file) |
 | `src/win/` | The Windows implementation: app shell and settings window (WinUI 3 through `windows-reactor`), the banner drawn in software (`art.rs`), toasts, presence and the login item; same module names as `src/mac/`, re-exported at the root of `main.rs`. There is no way to run the Windows UI on a Mac: CI builds and packages it on a Windows runner |
 
 ## Scripts
@@ -48,6 +48,6 @@ NOTARY_PROFILE=water-notary \
 They only print to stderr:
 
 - `WATER_SELFTEST=1 Water.app/Contents/MacOS/water` walks through pause, reminder outcomes, undo, away handling and the weekly summary.
-- `WATER_CHECK=banner` shows a reminder every 20 s so you can press its buttons; `WATER_CHECK=presence` logs away / camera / meeting state.
+- `WATER_CHECK=banner` shows a reminder every 20 s so you can press its buttons; `WATER_CHECK=presence` logs away state.
 
 The binary is Apple silicon only unless you install the other Rust target (`rustup target add x86_64-apple-darwin`) and build both.
