@@ -41,7 +41,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: gh release upload "$TAG" dist/* --clobber
 
-  release:
+  macos:
     needs: prepare
     runs-on: macos-latest
     steps:
