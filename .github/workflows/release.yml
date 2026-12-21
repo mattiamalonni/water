@@ -12,7 +12,20 @@ permissions:
   contents: write
 
 jobs:
+  # One job creates the draft so the two builds never race to create it.
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --generate-notes --title "Water ${TAG#v}" \
+            || true # already created by an earlier run of this workflow
+
   windows:
+    needs: prepare
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,13 +38,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: |
-          # The macOS job may have created the draft already (or will, a moment
-          # later): create it, or add to it if it exists.
-          gh release create "$TAG" dist/* --draft --generate-notes --title "Water ${TAG#v}" \
-            || gh release upload "$TAG" dist/* --clobber
+        run: gh release upload "$TAG" dist/* --clobber
 
   release:
+    needs: prepare
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -39,10 +49,8 @@ jobs:
         run: cargo test --release
       - name: Build and package
         run: ./scripts/release.sh
-      - name: Draft release
+      - name: Attach to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: |
-          gh release create "$TAG" dist/* --draft --generate-notes --title "Water ${TAG#v}" \
-            || gh release upload "$TAG" dist/* --clobber
+        run: gh release upload "$TAG" dist/* --clobber
