@@ -131,6 +131,10 @@ impl Component for SettingsWindow {
         match message {
             Message::Tick => {
                 self.copied = false;
+                // Advance the artwork clock here, once per frame. `view()` can
+                // run many times between ticks (drag, hover, clicks); it must
+                // only reuse the image rendered for this frame.
+                art::advance(!crate::season::reduced_motion());
                 self.timer = Some(context.set_timeout(frame_delay(), Message::Tick));
             }
             Message::HeaderClick(alt) => {
@@ -529,11 +533,11 @@ fn header(context: &mut ViewContext<SettingsWindow>) -> View {
         })
         .unwrap_or((0, 8));
     let picture = Image::new()
-        .source_data(EncodedImage::new(art::banner(
+        .source_data(art::banner_image(
             glasses,
             goal,
             !crate::season::reduced_motion(),
-        )))
+        ))
         .stretch(Stretch::Fill)
         .width(WIDTH)
         .height(HEADER_H);
@@ -1102,7 +1106,7 @@ impl SettingsWindow {
             .on_pointer_pressed(context.callback(|_: PointerEventInfo| Message::PokeDrop))
             .content(
                 Image::new()
-                    .source_data(EncodedImage::new(art::about_drop(sx, sy)))
+                    .source_data(art::about_drop_image(sx, sy))
                     .width(art::ABOUT_SIZE as f64)
                     .height(art::ABOUT_SIZE as f64),
             );
