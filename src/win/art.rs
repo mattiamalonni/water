@@ -11,7 +11,11 @@ use crate::{
     icon,
     season::{self, Season, rnd},
 };
-use std::{cell::Cell, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
+use windows_reactor::EncodedImage;
 
 const S: f32 = 2.0;
 pub const BANNER_W: usize = 420;
@@ -195,10 +199,23 @@ fn sparkle() -> Vec<P> {
 thread_local! {
     static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
     static PHASE: Cell<f64> = const { Cell::new(0.0) };
+    /// Bumped once per animation frame by `advance`, invalidating cached images.
+    static FRAME: Cell<u64> = const { Cell::new(0) };
+    /// The last banner bytes. WinUI pools decoded images by byte allocation, so
+    /// handing out the same `EncodedImage` avoids re-decoding on every `view()`.
+    static BANNER_CACHE: RefCell<Option<(u32, u32, bool, u64, EncodedImage)>> =
+        const { RefCell::new(None) };
+    static ABOUT_CACHE: RefCell<Option<(u64, u64, EncodedImage)>> = const { RefCell::new(None) };
+    /// Coverage of the droplet outline, which never moves: built only once.
+    static DROP_MASK: RefCell<Option<DropMask>> = const { RefCell::new(None) };
 }
 
-/// Advance the animation clock (a flurry makes it run faster).
-fn advance(animate: bool) -> f64 {
+/// Advance the animation clock once per frame (a flurry makes it run faster).
+///
+/// This is driven by the window's tick, never by `view()`: a view can be rebuilt
+/// many times per frame (drag, hover, clicks), and advancing there would render
+/// and re-decode the banner on every single pointer event.
+pub fn advance(animate: bool) -> f64 {
     if !animate {
         return 3.7;
     }
@@ -206,11 +223,17 @@ fn advance(animate: bool) -> f64 {
     let dt = LAST
         .with(|l| l.replace(Some(now)))
         .map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
-    PHASE.with(|p| {
+    let phase = PHASE.with(|p| {
         let next = p.get() + dt * (1.0 + 3.0 * season::flurry_level());
         p.set(next);
         next
-    })
+    });
+    FRAME.set(FRAME.get() + 1);
+    phase
+}
+
+fn phase(animate: bool) -> f64 {
+    if animate { PHASE.get() } else { 3.7 }
 }
 
 /// The banner: `glasses` of `goal` today, with whatever the date and the secrets
@@ -218,7 +241,7 @@ fn advance(animate: bool) -> f64 {
 pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
     let (w, h) = (BANNER_W as f32, BANNER_H as f32);
     let mut c = Canvas::new(BANNER_W * S as usize, BANNER_H * S as usize);
-    let phase = advance(animate);
+    let phase = phase(animate);
 
     let (top, bottom) = (rgb(0.36, 0.67, 1.0), rgb(0.16, 0.37, 0.84));
     for y in 0..c.h {
@@ -275,13 +298,13 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
         .collect();
     let progress = (glasses as f32 / goal.max(1) as f32).clamp(0.0, 1.0);
     let level = (y0 + size - size * (0.02 + 0.8 * progress)) * S;
-    // Faint glass, brighter water, and a rim.
-    c.fill(&inner, WHITE, 0.27);
-    let below: Vec<P> = clip_below(&inner, level);
-    c.fill(&below, WHITE, 0.62);
-    let rim = outline.clone();
-    let hole = inner.clone();
-    ring(&mut c, &rim, &hole, 0.85);
+    // Faint glass, brighter water, and a rim. The outline itself never moves,
+    // so its coverage is computed once and only re-composited here.
+    DROP_MASK.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let mask = cache.get_or_insert_with(|| drop_mask(&inner, &outline));
+        c.drop(mask, level);
+    });
 
     if let Some(s) = current {
         accessory(&mut c, s, x0, y0, size, phase);
@@ -290,21 +313,91 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
     c.encode()
 }
 
-/// The part of a convex polygon at or below `y` (pixels, y down).
-fn clip_below(points: &[P], y: f32) -> Vec<P> {
-    let mut out = Vec::new();
-    for i in 0..points.len() {
-        let (a, b) = (points[i], points[(i + 1) % points.len()]);
-        let (a_in, b_in) = (a.1 >= y, b.1 >= y);
-        if a_in {
-            out.push(a);
+/// The banner as an image for the settings header.
+///
+/// `view()` runs on every message (and on every pointer event while the window
+/// is dragged). Rendering there would be wasted work and, because a fresh
+/// `EncodedImage` makes WinUI decode a fresh bitmap, a visible flicker. Reuse
+/// the same bytes until the next animation frame advances.
+pub fn banner_image(glasses: u32, goal: u32, animate: bool) -> EncodedImage {
+    let frame = FRAME.get();
+    BANNER_CACHE.with(|cache| {
+        if let Some((g, go, a, f, image)) = cache.borrow().as_ref() {
+            if (*g, *go, *a, *f) == (glasses, goal, animate, frame) {
+                return image.clone();
+            }
         }
-        if a_in != b_in {
-            let t = (y - a.1) / (b.1 - a.1);
-            out.push((a.0 + (b.0 - a.0) * t, y));
+        let image = EncodedImage::new(banner(glasses, goal, animate));
+        *cache.borrow_mut() = Some((glasses, goal, animate, frame, image.clone()));
+        image
+    })
+}
+
+/// Coverage of the banner droplet, sampled once: its outline never moves.
+///
+/// Bits 0..9 hold the 3×3 hits of the inner polygon, bits 9..13 the 2×2 hits
+/// of the rim. The water is a horizontal cut of the inner polygon, so its
+/// coverage can be derived from those same bits at any level.
+struct DropMask {
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    bits: Vec<u16>,
+}
+
+fn drop_mask(inner: &[P], outer: &[P]) -> DropMask {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in inner.iter().chain(outer) {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let (xa, xb) = (
+        x0.floor().max(0.0) as usize,
+        (x1.ceil() as usize + 1).min(BANNER_W * S as usize),
+    );
+    let (ya, yb) = (
+        y0.floor().max(0.0) as usize,
+        (y1.ceil() as usize + 1).min(BANNER_H * S as usize),
+    );
+    let mut bits = Vec::with_capacity((xb - xa) * (yb - ya));
+    for y in ya..yb {
+        for x in xa..xb {
+            let mut hit = 0u16;
+            for sy in 0..3 {
+                for sx in 0..3 {
+                    let (px, py) = (
+                        x as f32 + (sx as f32 + 0.5) / 3.0,
+                        y as f32 + (sy as f32 + 0.5) / 3.0,
+                    );
+                    if inside(inner, px, py) {
+                        hit |= 1 << (sy * 3 + sx);
+                    }
+                }
+            }
+            for sy in 0..2 {
+                for sx in 0..2 {
+                    let (px, py) = (
+                        x as f32 + 0.25 + 0.5 * sx as f32,
+                        y as f32 + 0.25 + 0.5 * sy as f32,
+                    );
+                    if inside(outer, px, py) && !inside(inner, px, py) {
+                        hit |= 1 << (9 + sy * 2 + sx);
+                    }
+                }
+            }
+            bits.push(hit);
         }
     }
-    out
+    DropMask {
+        x0: xa,
+        y0: ya,
+        w: xb - xa,
+        h: yb - ya,
+        bits,
+    }
 }
 
 /// Pixels inside `outer` but not inside `inner`.
@@ -336,6 +429,36 @@ fn ring(c: &mut Canvas, outer: &[P], inner: &[P], alpha: f32) {
 }
 
 impl Canvas {
+    /// Composite the cached droplet coverage at `level` (pixels, y down).
+    fn drop(&mut self, mask: &DropMask, level: f32) {
+        for row in 0..mask.h {
+            let y = mask.y0 + row;
+            for col in 0..mask.w {
+                let x = mask.x0 + col;
+                let hit = mask.bits[row * mask.w + col];
+                let glass = (hit & 0x1FF).count_ones();
+                if glass > 0 {
+                    self.blend(x, y, WHITE, 0.27 * glass as f32 / 9.0);
+                    // A water sample counts only when its sub-pixel is below the level.
+                    let mut water = 0;
+                    for k in 0..9 {
+                        let py = y as f32 + (k / 3) as f32 / 3.0 + 1.0 / 6.0;
+                        if hit & (1 << k) != 0 && py >= level {
+                            water += 1;
+                        }
+                    }
+                    if water > 0 {
+                        self.blend(x, y, WHITE, 0.62 * water as f32 / 9.0);
+                    }
+                }
+                let rim = ((hit >> 9) & 0xF).count_ones();
+                if rim > 0 {
+                    self.blend(x, y, WHITE, 0.85 * rim as f32 / 4.0);
+                }
+            }
+        }
+    }
+
     /// 24-bit BMP, rows bottom-up, each padded to four bytes.
     fn encode(&self) -> Vec<u8> {
         let row_bytes = (self.w * 3).div_ceil(4) * 4;
@@ -923,6 +1046,22 @@ pub fn about_drop(sx: f32, sy: f32) -> Vec<u8> {
     png(n as u32, n as u32, &rgba)
 }
 
+/// The About-page droplet, cached by its squash so the wobble renders once per
+/// animation frame instead of once per view rebuild.
+pub fn about_drop_image(sx: f32, sy: f32) -> EncodedImage {
+    let key = (sx.to_bits() as u64, sy.to_bits() as u64);
+    ABOUT_CACHE.with(|cache| {
+        if let Some((x, y, image)) = cache.borrow().as_ref() {
+            if (*x, *y) == key {
+                return image.clone();
+            }
+        }
+        let image = EncodedImage::new(about_drop(sx, sy));
+        *cache.borrow_mut() = Some((key.0, key.1, image.clone()));
+        image
+    })
+}
+
 /// A PNG without compression (stored deflate blocks): big, but trivial.
 fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     fn crc32(data: &[u8]) -> u32 {
@@ -999,6 +1138,23 @@ mod tests {
         assert_eq!(
             (width, height),
             ((BANNER_W as f32 * S) as i32, (BANNER_H as f32 * S) as i32)
+        );
+    }
+
+    #[test]
+    fn repeated_views_share_the_image_until_the_clock_advances() {
+        let first = banner_image(3, 8, false);
+        let again = banner_image(3, 8, false);
+        assert_eq!(first.as_bytes().as_ptr(), again.as_bytes().as_ptr());
+
+        let more_glasses = banner_image(4, 8, false);
+        assert_ne!(first.as_bytes().as_ptr(), more_glasses.as_bytes().as_ptr());
+
+        advance(true);
+        let next_frame = banner_image(4, 8, false);
+        assert_ne!(
+            more_glasses.as_bytes().as_ptr(),
+            next_frame.as_bytes().as_ptr()
         );
     }
 }
