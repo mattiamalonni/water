@@ -107,6 +107,21 @@ pub struct SettingsWindow {
     welcome: bool,
     copied: bool,
     timer: Option<ComponentTimer>,
+    /// The frame on screen and the one decoding offscreen for the next tick.
+    banner: EncodedImage,
+    pending: EncodedImage,
+}
+
+/// What the banner is drawing right now.
+fn banner_state() -> (u32, u32, bool) {
+    let (glasses, goal) = crate::APP
+        .get()
+        .map(|a| {
+            let c = a.config.lock().unwrap();
+            (c.glasses, c.goal.max(1))
+        })
+        .unwrap_or((0, 8));
+    (glasses, goal, !crate::season::reduced_motion())
 }
 
 impl Component for SettingsWindow {
@@ -114,6 +129,8 @@ impl Component for SettingsWindow {
     type Message = Message;
 
     fn create(_input: &(), context: &ComponentContext<Self>) -> Self {
+        let (glasses, goal, animate) = banner_state();
+        let first = art::banner_image(glasses, goal, animate);
         Self {
             tab: Tab::Settings,
             period: Period::Week,
@@ -123,6 +140,8 @@ impl Component for SettingsWindow {
             welcome: WELCOME.swap(false, Ordering::SeqCst),
             copied: false,
             timer: Some(context.set_timeout(frame_delay(), Message::Tick)),
+            banner: first.clone(),
+            pending: first,
         }
     }
 
@@ -131,10 +150,14 @@ impl Component for SettingsWindow {
         match message {
             Message::Tick => {
                 self.copied = false;
-                // Advance the artwork clock here, once per frame. `view()` can
-                // run many times between ticks (drag, hover, clicks); it must
-                // only reuse the image rendered for this frame.
-                art::advance(!crate::season::reduced_motion());
+                // Advance the artwork clock once per frame, then show the frame
+                // the hidden image has been decoding and start decoding the
+                // next one. WinUI keeps displaying a decoded source while we
+                // swap, so there is no blank frame between animations.
+                let (glasses, goal, animate) = banner_state();
+                art::advance(animate);
+                let next = art::banner_image(glasses, goal, animate);
+                self.banner = std::mem::replace(&mut self.pending, next);
                 self.timer = Some(context.set_timeout(frame_delay(), Message::Tick));
             }
             Message::HeaderClick(alt) => {
@@ -394,7 +417,7 @@ impl Component for SettingsWindow {
 
         let root = Grid::new()
             .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
-            .children((header(context), tabs, page));
+            .children((header(self, context), tabs, page));
 
         let edit_dialog = self.edit_dialog(context);
         let reset_dialog = ContentDialog::new()
@@ -523,21 +546,24 @@ fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
 
 /// The banner: the droplet filled to today's progress over soft waves, with the
 /// caption and the streak on top.
-fn header(context: &mut ViewContext<SettingsWindow>) -> View {
+fn header(window: &SettingsWindow, context: &mut ViewContext<SettingsWindow>) -> View {
     let s = i18n::t();
-    let (glasses, goal) = APP
-        .get()
-        .map(|a| {
-            let c = a.config.lock().unwrap();
-            (c.glasses, c.goal.max(1))
-        })
-        .unwrap_or((0, 8));
+    let (glasses, goal) = {
+        let c = APP.get().unwrap().config.lock().unwrap();
+        (c.glasses, c.goal.max(1))
+    };
+    // Declared before the visible image on purpose: when both sources change
+    // in one batch, WinUI releases this decoded frame before the visible image
+    // takes it over, instead of creating and decoding a second copy.
+    let loading = Image::new()
+        .source_data(window.pending.clone())
+        .stretch(Stretch::Fill)
+        .width(WIDTH)
+        .height(HEADER_H)
+        .opacity(0.0)
+        .is_hit_test_visible(false);
     let picture = Image::new()
-        .source_data(art::banner_image(
-            glasses,
-            goal,
-            !crate::season::reduced_motion(),
-        ))
+        .source_data(window.banner.clone())
         .stretch(Stretch::Fill)
         .width(WIDTH)
         .height(HEADER_H);
@@ -563,7 +589,7 @@ fn header(context: &mut ViewContext<SettingsWindow>) -> View {
         .on_pointer_pressed(context.callback(|e: PointerEventInfo| {
             Message::HeaderClick(e.modifiers.contains(InputModifiers::ALT))
         }))
-        .content(Grid::new().children((picture, caption)))
+        .content(Grid::new().children((loading, picture, caption)))
         .into()
 }
 
