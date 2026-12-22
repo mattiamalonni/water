@@ -24,8 +24,10 @@ Get-ChildItem target\release -File | Where-Object { $_.Extension -in ".dll", ".p
 $cargoFolders = "build", "deps", "examples", "incremental", ".fingerprint"
 Get-ChildItem target\release -Directory | Where-Object { $cargoFolders -notcontains $_.Name } | Copy-Item -Destination $stage -Recurse
 
-$iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-if (Test-Path $iscc) {
+# Installed for everyone (GitHub's runners) or just for this user (winget).
+$iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($iscc) {
     & $iscc "scripts\installer-windows.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 } else {

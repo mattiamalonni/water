@@ -165,24 +165,18 @@ fn main() {
     if let Some(code) = mac_app::build_tool(&args) {
         std::process::exit(code);
     }
+    // The Windows settings window is this same program, started by the tray.
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--settings") {
+        init_state(Config::load());
+        win_app::run_settings(std::env::args().any(|a| a == "--welcome"));
+        return;
+    }
     // One copy at a time; held until the process ends.
     let Some(_instance_lock) = instance::acquire() else {
         return;
     };
-    let cfg = Config::load();
-    i18n::init(&cfg.language);
-    let interval = cfg.interval_secs;
-
-    APP.set(Arc::new(AppState {
-        config: Mutex::new(cfg),
-        timer: Mutex::new(TimerState {
-            remaining: interval,
-            interval,
-            pause: Pause::Off,
-            owed: false,
-        }),
-    }))
-    .unwrap();
+    init_state(Config::load());
 
     #[cfg(target_os = "macos")]
     if let [_, flag, dir] = args.as_slice() {
@@ -199,6 +193,22 @@ fn main() {
     mac_app::run();
     #[cfg(windows)]
     win_app::run();
+}
+
+/// Language and the state every part of the app reads.
+fn init_state(cfg: Config) {
+    i18n::init(&cfg.language);
+    let interval = cfg.interval_secs;
+    APP.set(Arc::new(AppState {
+        config: Mutex::new(cfg),
+        timer: Mutex::new(TimerState {
+            remaining: interval,
+            interval,
+            pause: Pause::Off,
+            owed: false,
+        }),
+    }))
+    .unwrap();
 }
 
 /// The countdown: one thread that sleeps until something is due (at most a

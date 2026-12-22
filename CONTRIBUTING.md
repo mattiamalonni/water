@@ -21,7 +21,7 @@ Thanks for looking! Water is a small native macOS and Windows app (Rust). Before
 | `src/instance.rs` | One running copy at a time |
 | `src/season.rs` | The season calendar and the secrets' state, shared by both platforms |
 | `src/mac/` | The macOS implementation: settings window (tabs, chart, dialogs, build-time renderers for app icon, installer background, README screenshots), away detection, notifications and banner actions (UserNotifications), seasonal easter eggs for the settings banner (`festive.rs`; set `WATER_FORCE_SEASON` to a season name, e.g. `easter`, to see one any time — the names are at the top of the file) |
-| `src/win/` | The Windows implementation: app shell and settings window (WinUI 3 through `windows-reactor`), the banner drawn in software (`art.rs`), toasts, presence and the login item; same module names as `src/mac/`, re-exported at the root of `main.rs`. There is no way to run the Windows UI on a Mac: CI builds and packages it on a Windows runner |
+| `src/win/` | The Windows implementation: app shell and settings window (WinUI 3 through `windows-reactor`), in two processes (the tray one, and `water.exe --settings`, which share `config.json` and the history), the banner drawn in software (`festive.rs`), toasts, presence and the login item; same module names as `src/mac/`, re-exported at the root of `main.rs`. There is no way to run the Windows UI on a Mac: CI builds and packages it on a Windows runner |
 
 ## Scripts
 

@@ -144,6 +144,20 @@ impl Config {
             .join("config.json")
     }
 
+    /// Take in what the other process wrote: the Windows settings window runs
+    /// apart from the tray. An unreadable file leaves things as they are.
+    #[cfg(windows)]
+    pub fn refresh(&mut self) {
+        let Ok(text) = fs::read_to_string(Self::path()) else {
+            return;
+        };
+        if let Ok(mut fresh) = serde_json::from_str::<Self>(text.trim_start_matches('\u{feff}')) {
+            fresh.first_run = self.first_run;
+            fresh.pending_reminder = self.pending_reminder.take();
+            *self = fresh;
+        }
+    }
+
     pub fn load() -> Self {
         let mut legacy = LegacyHistory::default();
         let mut cfg = match fs::read_to_string(Self::path()) {

@@ -1,10 +1,10 @@
-//! The settings banner (and the droplet on the About page), drawn in software
-//! and handed to the UI as a BMP: a gradient, soft waves, the droplet filled to
-//! today's progress, and, on special days, the season's weather and costume.
+//! The settings banner (and the droplet on the About page), drawn in software.
+//! The banner is three layers, so that animating it costs next to nothing: the
+//! sky and waves (drawn once), the weather (small sprites the UI only moves
+//! around) and, on top, the droplet with its costume (redrawn when it changes).
 //! The shapes mirror the Mac version in `src/mac/festive.rs`.
-//!
-//! Coordinates are in device-independent pixels with y pointing down; the
-//! picture is rendered at `S` pixels per unit. "Up" coordinates (`place`) follow
+//!//! Coordinates are in device-independent pixels with y pointing down; the
+//! picture is rendered at the screen's scale. "Up" coordinates (`place`) follow
 //! the Mac drawing code, where y grows upwards, so the two can be compared.
 
 use crate::{
@@ -13,11 +13,26 @@ use crate::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
+    sync::OnceLock,
     time::Instant,
 };
 use windows_reactor::EncodedImage;
 
-const S: f32 = 2.0;
+/// Pixels per unit: the screen's scale, so nothing is drawn (or decoded) only
+/// to be thrown away again by the downscaling.
+fn scale() -> f32 {
+    static SCALE: OnceLock<f32> = OnceLock::new();
+    *SCALE.get_or_init(|| {
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() };
+        (dpi as f32 / 96.0).clamp(1.0, 3.0)
+    })
+}
+
+/// A length in units, in whole pixels.
+fn pixels(units: usize) -> usize {
+    (units as f32 * scale()).round() as usize
+}
 pub const BANNER_W: usize = 420;
 pub const BANNER_H: usize = 170;
 type P = (f32, f32);
@@ -55,6 +70,8 @@ struct Canvas {
     w: usize,
     h: usize,
     px: Vec<Rgb>,
+    /// How opaque each pixel is: everything starts see-through.
+    a: Vec<f32>,
 }
 
 impl Canvas {
@@ -63,16 +80,33 @@ impl Canvas {
             w,
             h,
             px: vec![[0.0; 3]; w * h],
+            a: vec![0.0; w * h],
         }
     }
 
+    /// Paint `color` over what is there.
     fn blend(&mut self, x: usize, y: usize, color: Rgb, alpha: f32) {
         if x < self.w && y < self.h && alpha > 0.0 {
-            let p = &mut self.px[y * self.w + x];
-            *p = mix(*p, color, alpha.min(1.0));
+            let i = y * self.w + x;
+            let alpha = alpha.min(1.0);
+            let total = alpha + self.a[i] * (1.0 - alpha);
+            self.px[i] = mix(self.px[i], color, alpha / total);
+            self.a[i] = total;
         }
     }
 
+    fn to_png(&self) -> Vec<u8> {
+        let mut rgba = Vec::with_capacity(self.w * self.h * 4);
+        for (&[r, g, b], &a) in self.px.iter().zip(&self.a) {
+            rgba.extend_from_slice(&[
+                (r * 255.0) as u8,
+                (g * 255.0) as u8,
+                (b * 255.0) as u8,
+                (a * 255.0).round() as u8,
+            ]);
+        }
+        png(self.w as u32, self.h as u32, &rgba)
+    }
     /// Fill a polygon given in pixels, antialiased with 3×3 samples, optionally
     /// only inside another polygon.
     fn fill_in(&mut self, poly: &[P], clip: Option<&[P]>, color: Rgb, alpha: f32) {
@@ -131,7 +165,7 @@ fn place(points: &[P], x: f32, y_down: f32, degrees: f32, sx: f32, sy: f32) -> V
         .map(|&(px, py)| {
             let (px, py) = (px * sx, py * sy);
             let (rx, ry) = (px * cos - py * sin, px * sin + py * cos);
-            ((x + rx) * S, (y_down - ry) * S)
+            ((x + rx) * scale(), (y_down - ry) * scale())
         })
         .collect()
 }
@@ -199,12 +233,12 @@ fn sparkle() -> Vec<P> {
 thread_local! {
     static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
     static PHASE: Cell<f64> = const { Cell::new(0.0) };
-    /// Bumped once per animation frame by `advance`, invalidating cached images.
-    static FRAME: Cell<u64> = const { Cell::new(0) };
-    /// The last banner bytes. WinUI pools decoded images by byte allocation, so
-    /// handing out the same `EncodedImage` avoids re-decoding on every `view()`.
-    static BANNER_CACHE: RefCell<Option<(u32, u32, bool, u64, EncodedImage)>> =
+    /// WinUI pools decoded images by byte allocation, so handing out the same
+    /// `EncodedImage` avoids re-decoding on every `view()`.
+    static BACKGROUND: RefCell<Option<EncodedImage>> = const { RefCell::new(None) };
+    static FOREGROUND: RefCell<Option<(u32, u32, Option<Season>, EncodedImage)>> =
         const { RefCell::new(None) };
+    static SPRITES: RefCell<HashMap<Sprite, EncodedImage>> = RefCell::new(HashMap::new());
     static ABOUT_CACHE: RefCell<Option<(u64, u64, EncodedImage)>> = const { RefCell::new(None) };
     /// Coverage of the droplet outline, which never moves: built only once.
     static DROP_MASK: RefCell<Option<DropMask>> = const { RefCell::new(None) };
@@ -212,46 +246,32 @@ thread_local! {
 
 /// Advance the animation clock once per frame (a flurry makes it run faster).
 ///
-/// This is driven by the window's tick, never by `view()`: a view can be rebuilt
-/// many times per frame (drag, hover, clicks), and advancing there would render
-/// and re-decode the banner on every single pointer event.
-pub fn advance(animate: bool) -> f64 {
-    if !animate {
-        return 3.7;
-    }
+/// This is driven by the weather's tick, never by `view()`: a view can be
+/// rebuilt many times per frame (drag, hover, clicks).
+pub fn advance() {
     let now = Instant::now();
     let dt = LAST
         .with(|l| l.replace(Some(now)))
         .map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
-    let phase = PHASE.with(|p| {
-        let next = p.get() + dt * (1.0 + 3.0 * season::flurry_level());
-        p.set(next);
-        next
-    });
-    FRAME.set(FRAME.get() + 1);
-    phase
+    PHASE.set(PHASE.get() + dt * (1.0 + 3.0 * season::flurry_level()));
 }
 
-fn phase(animate: bool) -> f64 {
+/// Where the animation is; a fixed, pleasant moment when motion is reduced.
+pub fn phase(animate: bool) -> f64 {
     if animate { PHASE.get() } else { 3.7 }
 }
 
-/// The banner: `glasses` of `goal` today, with whatever the date and the secrets
-/// ask for. `animate` is false when the system asks for less motion.
-pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
-    let (w, h) = (BANNER_W as f32, BANNER_H as f32);
-    let mut c = Canvas::new(BANNER_W * S as usize, BANNER_H * S as usize);
-    let phase = phase(animate);
-
+/// The sky and the soft waves, as a BMP: nothing in it ever moves.
+fn background() -> Vec<u8> {
+    let h = BANNER_H as f32;
+    let mut c = Canvas::new(pixels(BANNER_W), pixels(BANNER_H));
     let (top, bottom) = (rgb(0.36, 0.67, 1.0), rgb(0.16, 0.37, 0.84));
     for y in 0..c.h {
         let row = mix(top, bottom, y as f32 / c.h as f32);
         for x in 0..c.w {
-            c.px[y * c.w + x] = row;
+            c.blend(x, y, row, 1.0);
         }
     }
-
-    // Soft waves along the bottom.
     for (k, (amp, lift, alpha, ph)) in [
         (4.0f32, 15.0f32, 0.09f32, 0.0f32),
         (3.0, 10.0, 0.09, 2.0),
@@ -262,31 +282,41 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
     {
         for x in 0..c.w {
             let t = x as f32 / c.w as f32;
-            let wave = (h - lift + amp * (t * 6.0 + ph + k as f32).sin()) * S;
+            let wave = (h - lift + amp * (t * 6.0 + ph + k as f32).sin()) * scale();
             for y in (wave.max(0.0) as usize)..c.h {
                 c.blend(x, y, WHITE, alpha);
             }
         }
     }
+    c.encode()
+}
 
-    let current = season::season();
-    if let Some(s) = current {
-        weather(&mut c, s, w, h, phase);
-    }
+pub fn background_image() -> EncodedImage {
+    BACKGROUND.with(|cache| {
+        cache
+            .borrow_mut()
+            .get_or_insert_with(|| EncodedImage::new(background()))
+            .clone()
+    })
+}
 
-    // The droplet, centred, filled to today's progress.
+/// The droplet, centred and filled to today's progress, with whatever the date
+/// and the secrets put on it: a see-through PNG the size of the banner.
+fn foreground(glasses: u32, goal: u32, season: Option<Season>) -> Vec<u8> {
+    let w = BANNER_W as f32;
+    let mut c = Canvas::new(pixels(BANNER_W), pixels(BANNER_H));
     let size = 76.0;
     let (x0, y0) = (w / 2.0 - size / 2.0, 22.0);
     let outline: Vec<P> = icon::polygon()
         .iter()
         .map(|&(ux, uy)| {
             (
-                (x0 + ux as f32 * size) * S,
-                (y0 + (1.0 - uy as f32) * size) * S,
+                (x0 + ux as f32 * size) * scale(),
+                (y0 + (1.0 - uy as f32) * size) * scale(),
             )
         })
         .collect();
-    let center = ((x0 + size / 2.0) * S, (y0 + size * 0.55) * S);
+    let center = ((x0 + size / 2.0) * scale(), (y0 + size * 0.55) * scale());
     let inner: Vec<P> = outline
         .iter()
         .map(|&(x, y)| {
@@ -297,7 +327,7 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
         })
         .collect();
     let progress = (glasses as f32 / goal.max(1) as f32).clamp(0.0, 1.0);
-    let level = (y0 + size - size * (0.02 + 0.8 * progress)) * S;
+    let level = (y0 + size - size * (0.02 + 0.8 * progress)) * scale();
     // Faint glass, brighter water, and a rim. The outline itself never moves,
     // so its coverage is computed once and only re-composited here.
     DROP_MASK.with(|cache| {
@@ -306,33 +336,32 @@ pub fn banner(glasses: u32, goal: u32, animate: bool) -> Vec<u8> {
         c.drop(mask, level);
     });
 
-    if let Some(s) = current {
-        accessory(&mut c, s, x0, y0, size, phase);
+    if let Some(s) = season {
+        accessory(&mut c, s, x0, y0, size);
     }
     cool(&mut c, x0, y0, size);
-    c.encode()
+    c.to_png()
 }
 
-/// The banner as an image for the settings header.
-///
-/// `view()` runs on every message (and on every pointer event while the window
-/// is dragged). Rendering there would be wasted work and, because a fresh
-/// `EncodedImage` makes WinUI decode a fresh bitmap, a visible flicker. Reuse
-/// the same bytes until the next animation frame advances.
-pub fn banner_image(glasses: u32, goal: u32, animate: bool) -> EncodedImage {
-    let frame = FRAME.get();
-    BANNER_CACHE.with(|cache| {
-        if let Some((g, go, a, f, image)) = cache.borrow().as_ref() {
-            if (*g, *go, *a, *f) == (glasses, goal, animate, frame) {
+/// The droplet layer as an image, redrawn only when it would look different.
+pub fn foreground_image(glasses: u32, goal: u32) -> EncodedImage {
+    let season = season::season();
+    // The sunglasses and their fountain move: draw those every time.
+    if season::cool_time().is_some() {
+        FOREGROUND.with(|cache| cache.borrow_mut().take());
+        return EncodedImage::new(foreground(glasses, goal, season));
+    }
+    FOREGROUND.with(|cache| {
+        if let Some((g, go, s, image)) = cache.borrow().as_ref() {
+            if (*g, *go, *s) == (glasses, goal, season) {
                 return image.clone();
             }
         }
-        let image = EncodedImage::new(banner(glasses, goal, animate));
-        *cache.borrow_mut() = Some((glasses, goal, animate, frame, image.clone()));
+        let image = EncodedImage::new(foreground(glasses, goal, season));
+        *cache.borrow_mut() = Some((glasses, goal, season, image.clone()));
         image
     })
 }
-
 /// Coverage of the banner droplet, sampled once: its outline never moves.
 ///
 /// Bits 0..9 hold the 3×3 hits of the inner polygon, bits 9..13 the 2×2 hits
@@ -356,11 +385,11 @@ fn drop_mask(inner: &[P], outer: &[P]) -> DropMask {
     }
     let (xa, xb) = (
         x0.floor().max(0.0) as usize,
-        (x1.ceil() as usize + 1).min(BANNER_W * S as usize),
+        (x1.ceil() as usize + 1).min(pixels(BANNER_W)),
     );
     let (ya, yb) = (
         y0.floor().max(0.0) as usize,
-        (y1.ceil() as usize + 1).min(BANNER_H * S as usize),
+        (y1.ceil() as usize + 1).min(pixels(BANNER_H)),
     );
     let mut bits = Vec::with_capacity((xb - xa) * (yb - ya));
     for y in ya..yb {
@@ -545,100 +574,446 @@ fn shamrock() -> Vec<Vec<P>> {
     parts
 }
 
-fn weather(c: &mut Canvas, season: Season, w: f32, h: f32, phase: f64) {
-    let (base, flow, speed0) = weather_spec(season);
-    let flurry = season::flurry_level();
-    let count = base + (flurry * base as f64 * 0.7) as u32;
-    for i in 0..count {
-        let size = 0.6 + rnd(i, 3) * 0.8;
-        let speed = speed0 * (0.7 + 0.5 * size) + rnd(i, 2) * 6.0;
-        let travel = phase * speed + rnd(i, 4) * (h as f64 + 24.0);
-        let sway = (phase * 0.7 + i as f64).sin() * 5.0;
-        let (x, y) = match flow {
-            Flow::Down => (
-                rnd(i, 1) * w as f64 + sway,
-                -8.0 + travel % (h as f64 + 16.0),
-            ),
-            Flow::Up => (
-                rnd(i, 1) * w as f64 + sway,
-                h as f64 + 8.0 - travel % (h as f64 + 16.0),
-            ),
-            Flow::Across => (
-                -30.0 + (phase * speed + rnd(i, 4) * (w as f64 + 60.0)) % (w as f64 + 60.0),
-                h as f64 * (0.15 + 0.75 * rnd(i, 1)) + (phase * 1.5 + i as f64).sin() * 8.0,
-            ),
-        };
-        let (x, y) = (x as f32, y as f32);
-        let size = size as f32;
-        let spin =
-            (phase * (40.0 + 60.0 * rnd(i, 6)) * if rnd(i, 7) > 0.5 { 1.0 } else { -1.0 }) as f32;
-        let alpha = 0.55 + 0.35 * rnd(i, 5) as f32;
-        let tilt = ((phase * 0.8 + i as f64).sin() * 18.0) as f32;
-        match season {
-            Season::Christmas => {
-                let r = (1.2 + size * 1.6) / 2.0;
-                c.fill(&oval(x * S, y * S, r * S, r * S), WHITE, 0.3 + 0.12 * size);
+/// One picture of the weather. Whatever turns or flaps is a set of poses, as
+/// the UI can move and resize an image but not rotate it. An image given a new
+/// picture is blank for a frame, so a particle keeps all its poses loaded, one
+/// over the other, and only shows a different one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sprite {
+    Snow,
+    Confetti { color: u8, angle: u8 },
+    Heart { tint: u8, tilt: u8 },
+    Shamrock { tint: u8, angle: u8 },
+    Bubble,
+    Sparkle,
+    Egg { color: u8, tilt: u8 },
+    Bat { flap: u8 },
+}
+
+const CONFETTI_ANGLES: u8 = 12;
+const TINTS: u8 = 3;
+const HEART_TILTS: u8 = 7;
+const SHAMROCK_ANGLES: u8 = 12;
+const EGG_TILTS: u8 = 7;
+const BAT_FLAPS: u8 = 6;
+
+/// The pose for `value` between `low` and `high`, out of `count`.
+fn pose(value: f64, low: f64, high: f64, count: u8) -> u8 {
+    let t = ((value - low) / (high - low)).clamp(0.0, 1.0);
+    (t * f64::from(count - 1)).round() as u8
+}
+
+/// The value the pose stands for.
+fn posed(pose: u8, low: f32, high: f32, count: u8) -> f32 {
+    low + (high - low) * f32::from(pose) / f32::from(count - 1)
+}
+
+/// The pose of an angle that repeats every `turn` degrees.
+fn turned(degrees: f64, turn: f64, count: u8) -> u8 {
+    (degrees.rem_euclid(turn) / turn * f64::from(count)).round() as u8 % count
+}
+
+impl Sprite {
+    /// The side, in units, of the square the picture is drawn in: room for
+    /// its largest particle in any pose.
+    fn side(self) -> f32 {
+        match self {
+            Sprite::Snow => 4.0,
+            Sprite::Confetti { .. } => 11.0,
+            Sprite::Heart { .. } => 27.0,
+            Sprite::Shamrock { .. } => 32.0,
+            Sprite::Bubble => 16.0,
+            Sprite::Sparkle => 18.0,
+            Sprite::Egg { .. } => 26.0,
+            Sprite::Bat { .. } => 39.0,
+        }
+    }
+
+    fn draw(self) -> Vec<u8> {
+        let side = self.side();
+        let n = pixels(side as usize);
+        let mut c = Canvas::new(n, n);
+        let mid = side / 2.0;
+        match self {
+            Sprite::Snow => {
+                let r = 1.75 * scale();
+                c.fill(&oval(mid * scale(), mid * scale(), r, r), WHITE, 1.0);
             }
-            Season::NewYear => {
+            Sprite::Confetti { color, angle } => {
                 let piece = rect(-0.5, -0.25, 0.5, 0.25);
-                let height = (0.4 + 0.6 * spin.to_radians().sin().abs()) * 5.0 * size;
+                let spin = f32::from(angle) * 180.0 / f32::from(CONFETTI_ANGLES);
                 c.fill(
-                    &place(&piece, x, y, spin, 5.5 * size, height),
-                    CONFETTI[(i % 5) as usize],
-                    alpha,
+                    &place(&piece, mid, mid, spin, 5.5 * 1.4, 5.0 * 1.4),
+                    CONFETTI[usize::from(color)],
+                    1.0,
                 );
             }
-            Season::Valentine => {
-                let s = 8.0 + 8.0 * size;
+            Sprite::Heart { tint, tilt } => {
+                let tilt = posed(tilt, -18.0, 18.0, HEART_TILTS);
                 c.fill(
-                    &place(&heart(), x, y, tilt, s, s),
-                    rgb(1.0, 0.45 + 0.3 * rnd(i, 8) as f32, 0.6),
-                    alpha,
+                    &place(&heart(), mid, mid, tilt, 19.2, 19.2),
+                    rgb(1.0, posed(tint, 0.50, 0.70, TINTS), 0.6),
+                    1.0,
                 );
             }
-            Season::StPatrick => {
-                let s = 8.0 + 7.0 * size;
+            Sprite::Shamrock { tint, angle } => {
+                let spin = f32::from(angle) * 360.0 / f32::from(SHAMROCK_ANGLES);
                 for part in shamrock() {
                     c.fill(
-                        &place(&part, x, y, spin * 0.6, s, s),
-                        rgb(0.25 + 0.2 * rnd(i, 8) as f32, 0.85, 0.45),
-                        alpha,
+                        &place(&part, mid, mid, spin, 17.8, 17.8),
+                        rgb(posed(tint, 0.28, 0.42, TINTS), 0.85, 0.45),
+                        1.0,
                     );
                 }
             }
-            Season::WaterDay => {
-                let r = 2.0 + size * 3.2;
-                c.fill(&oval(x * S, y * S, r * S, r * S), WHITE, 0.14);
-                let ring_outer = oval(x * S, y * S, r * S, r * S);
-                let ring_inner = oval(x * S, y * S, (r - 0.9) * S, (r - 0.9) * S);
-                ring(c, &ring_outer, &ring_inner, 0.55);
-                c.fill(
-                    &oval(
-                        (x - r * 0.35) * S,
-                        (y - r * 0.35) * S,
-                        r * 0.2 * S,
-                        r * 0.2 * S,
-                    ),
-                    WHITE,
-                    0.8,
-                );
+            Sprite::Bubble => {
+                let r = 7.0;
+                let at = |x: f32, y: f32, r: f32| {
+                    oval(x * scale(), y * scale(), r * scale(), r * scale())
+                };
+                c.fill(&at(mid, mid, r), WHITE, 0.14);
+                ring(&mut c, &at(mid, mid, r), &at(mid, mid, r - 1.3), 0.55);
+                c.fill(&at(mid - r * 0.35, mid - r * 0.35, r * 0.2), WHITE, 0.8);
             }
-            Season::Easter => {
-                let tilt = ((phase * 0.9 + i as f64).sin() * 25.0) as f32;
-                let s = 14.0 + 6.0 * size;
-                let egg_local = oval(0.0, 0.0, 0.38, 0.5);
-                let egg = place(&egg_local, x, y, tilt, s, s);
-                let color = PASTELS[(i % 5) as usize];
-                c.fill(&egg, color, 0.95);
-                let band = place(&rect(-1.0, -0.08, 1.0, 0.08), x, y, tilt, s, s);
+            Sprite::Sparkle => {
+                c.fill(&place(&sparkle(), mid, mid, 0.0, 8.4, 8.4), WHITE, 1.0);
+            }
+            Sprite::Egg { color, tilt } => {
+                let tilt = posed(tilt, -25.0, 25.0, EGG_TILTS);
+                let s = 22.4;
+                let egg = place(&oval(0.0, 0.0, 0.38, 0.5), mid, mid, tilt, s, s);
+                c.fill(&egg, PASTELS[usize::from(color)], 0.95);
+                let band = place(&rect(-1.0, -0.08, 1.0, 0.08), mid, mid, tilt, s, s);
                 c.fill_in(&band, Some(&egg), WHITE, 0.7);
             }
-            Season::Halloween => {
-                let flap = (0.5 + 0.5 * (phase * 9.0 + i as f64 * 1.7).sin()) as f32;
-                let s = 13.0 + 8.0 * size;
-                let t = ((phase * 1.5 + i as f64).sin() * 10.0) as f32;
-                draw_bat(c, x, y, t, s, flap);
+            Sprite::Bat { flap } => {
+                draw_bat(
+                    &mut c,
+                    mid,
+                    mid,
+                    0.0,
+                    24.2,
+                    posed(flap, 0.0, 1.0, BAT_FLAPS),
+                );
             }
+        }
+        c.to_png()
+    }
+
+    /// The picture, drawn once and kept.
+    pub fn image(self) -> EncodedImage {
+        SPRITES.with(|cache| {
+            cache
+                .borrow_mut()
+                .entry(self)
+                .or_insert_with(|| EncodedImage::new(self.draw()))
+                .clone()
+        })
+    }
+}
+
+impl Sprite {
+    /// Every pose a particle showing this one can take, in a fixed order.
+    pub fn poses(self) -> Vec<Sprite> {
+        match self {
+            Sprite::Snow | Sprite::Bubble | Sprite::Sparkle => vec![self],
+            Sprite::Confetti { color, .. } => (0..CONFETTI_ANGLES)
+                .map(|angle| Sprite::Confetti { color, angle })
+                .collect(),
+            Sprite::Heart { tint, .. } => (0..HEART_TILTS)
+                .map(|tilt| Sprite::Heart { tint, tilt })
+                .collect(),
+            Sprite::Shamrock { tint, .. } => (0..SHAMROCK_ANGLES)
+                .map(|angle| Sprite::Shamrock { tint, angle })
+                .collect(),
+            Sprite::Egg { color, .. } => (0..EGG_TILTS)
+                .map(|tilt| Sprite::Egg { color, tilt })
+                .collect(),
+            Sprite::Bat { .. } => (0..BAT_FLAPS).map(|flap| Sprite::Bat { flap }).collect(),
+        }
+    }
+}
+/// A sprite on the banner: top-left corner, side and opacity, in units.
+pub struct Particle {
+    pub sprite: Sprite,
+    pub x: f64,
+    pub y: f64,
+    pub side: f64,
+    pub opacity: f64,
+    /// Height relative to the side: confetti flips by flattening.
+    pub squash: f64,
+}
+
+/// A particle centred on `(x, y)`, at `size` relative to the sprite's largest.
+fn particle(sprite: Sprite, x: f64, y: f64, size: f64, opacity: f64) -> Particle {
+    let side = f64::from(sprite.side()) * size;
+    Particle {
+        sprite,
+        x: x - side / 2.0,
+        y: y - side / 2.0,
+        side,
+        opacity: opacity.clamp(0.0, 1.0),
+        squash: 1.0,
+    }
+}
+
+/// Where the season's weather is at `phase`.
+pub fn weather(season: Season, phase: f64) -> Vec<Particle> {
+    let (w, h) = (BANNER_W as f64, BANNER_H as f64);
+    let (base, flow, speed0) = weather_spec(season);
+    let flurry = season::flurry_level();
+    let count = base + (flurry * base as f64 * 0.7) as u32;
+    let mut all = Vec::with_capacity(count as usize + 4);
+    for i in 0..count {
+        let size = 0.6 + rnd(i, 3) * 0.8;
+        let speed = speed0 * (0.7 + 0.5 * size) + rnd(i, 2) * 6.0;
+        let travel = phase * speed + rnd(i, 4) * (h + 24.0);
+        let sway = (phase * 0.7 + i as f64).sin() * 5.0;
+        let (x, y) = match flow {
+            Flow::Down => (rnd(i, 1) * w + sway, -8.0 + travel % (h + 16.0)),
+            Flow::Up => (rnd(i, 1) * w + sway, h + 8.0 - travel % (h + 16.0)),
+            Flow::Across => (
+                -30.0 + (phase * speed + rnd(i, 4) * (w + 60.0)) % (w + 60.0),
+                h * (0.15 + 0.75 * rnd(i, 1)) + (phase * 1.5 + i as f64).sin() * 8.0,
+            ),
+        };
+        let spin = phase * (40.0 + 60.0 * rnd(i, 6)) * if rnd(i, 7) > 0.5 { 1.0 } else { -1.0 };
+        let alpha = 0.55 + 0.35 * rnd(i, 5);
+        let tilt = (phase * 0.8 + i as f64).sin() * 18.0;
+        let tint = pose(rnd(i, 8), 0.0, 1.0, TINTS);
+        all.push(match season {
+            Season::Christmas => {
+                let r = (1.2 + size * 1.6) / 2.0;
+                particle(Sprite::Snow, x, y, r / 1.75, 0.3 + 0.12 * size)
+            }
+            Season::NewYear => {
+                let sprite = Sprite::Confetti {
+                    color: (i % 5) as u8,
+                    angle: turned(spin, 180.0, CONFETTI_ANGLES),
+                };
+                Particle {
+                    squash: 0.4 + 0.6 * spin.to_radians().sin().abs(),
+                    ..particle(sprite, x, y, size / 1.4, alpha)
+                }
+            }
+            Season::Valentine => {
+                let tilt = pose(tilt, -18.0, 18.0, HEART_TILTS);
+                let s = 8.0 + 8.0 * size;
+                particle(Sprite::Heart { tint, tilt }, x, y, s / 19.2, alpha)
+            }
+            Season::StPatrick => {
+                let angle = turned(spin * 0.6, 360.0, SHAMROCK_ANGLES);
+                let s = 8.0 + 7.0 * size;
+                particle(Sprite::Shamrock { tint, angle }, x, y, s / 17.8, alpha)
+            }
+            Season::WaterDay => particle(Sprite::Bubble, x, y, (2.0 + size * 3.2) / 7.0, 1.0),
+            Season::Easter => {
+                let tilt = (phase * 0.9 + i as f64).sin() * 25.0;
+                let sprite = Sprite::Egg {
+                    color: (i % 5) as u8,
+                    tilt: pose(tilt, -25.0, 25.0, EGG_TILTS),
+                };
+                particle(sprite, x, y, (14.0 + 6.0 * size) / 22.4, 1.0)
+            }
+            Season::Halloween => {
+                let flap = 0.5 + 0.5 * (phase * 9.0 + i as f64 * 1.7).sin();
+                let sprite = Sprite::Bat {
+                    flap: pose(flap, 0.0, 1.0, BAT_FLAPS),
+                };
+                particle(sprite, x, y, (13.0 + 8.0 * size) / 24.2, 0.8)
+            }
+        });
+    }
+    // World Water Day: the droplet twinkles (positions as fractions of its box).
+    if season == Season::WaterDay {
+        let (size, x0, y0) = (76.0, w / 2.0 - 38.0, 22.0);
+        for (k, (fx, fy, sz)) in [
+            (-0.10, 0.80, 0.09),
+            (1.08, 0.58, 0.11),
+            (0.92, 1.00, 0.07),
+            (0.05, 0.28, 0.06),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let twinkle = 0.55 + 0.45 * (phase * 3.0 + k as f64 * 1.7).sin();
+            let r = sz * size * twinkle.max(0.3);
+            all.insert(
+                0,
+                particle(
+                    Sprite::Sparkle,
+                    x0 + fx * size,
+                    y0 + size - fy * size,
+                    r / 8.4,
+                    0.5 + 0.5 * twinkle,
+                ),
+            );
+        }
+    }
+    all
+}
+// ---------- coming to rest ----------
+
+/// After a while the weather stops, but not by freezing: each particle flies to
+/// its place in a picture of the season. `k` goes from 0 (in flight, untouched)
+/// to 1 (the picture is complete).
+pub fn settle(season: Season, particles: &mut [Particle], k: f64) {
+    if k <= 0.0 {
+        return;
+    }
+    let twinkles = if season == Season::WaterDay { 4 } else { 0 };
+    let slots = weather_spec(season).0 as usize;
+    for (index, p) in particles.iter_mut().enumerate() {
+        // The droplet's twinkles stay where they are.
+        let Some(i) = index.checked_sub(twinkles) else {
+            continue;
+        };
+        // A flurry's extra particles have no place in the picture: they leave.
+        if i >= slots {
+            p.opacity *= 1.0 - k.min(1.0);
+            continue;
+        }
+        // Not all together: each one sets off in its own moment.
+        let own = (k * 1.6 - f64::from(rnd(i as u32, 9)) * 0.6).clamp(0.0, 1.0);
+        let e = own * own * (3.0 - 2.0 * own);
+        let (x, y) = place_of(season, i, slots);
+        let (from_x, from_y) = (p.x + p.side / 2.0, p.y + p.side / 2.0);
+        let (side, opacity) = match p.sprite {
+            Sprite::Snow => (f64::from(p.sprite.side()) * 1.4, 0.95),
+            Sprite::Bubble => (p.side, 1.0),
+            _ => (p.side, p.opacity.max(0.9)),
+        };
+        p.side += (side - p.side) * e;
+        p.opacity += (opacity - p.opacity) * e;
+        p.squash += (1.0 - p.squash) * e;
+        // A swoop on the way, rather than a straight line.
+        let swoop = (e * std::f64::consts::PI).sin() * 14.0;
+        p.x = from_x + (x - from_x) * e - p.side / 2.0;
+        p.y = from_y + (y - from_y) * e - swoop - p.side / 2.0;
+        match &mut p.sprite {
+            // Upright once they have landed.
+            Sprite::Heart { tilt, .. } if own > 0.8 => {
+                *tilt = pose(0.0, -18.0, 18.0, HEART_TILTS);
+            }
+            Sprite::Egg { tilt, .. } if own > 0.8 => {
+                *tilt = pose(0.0, -25.0, 25.0, EGG_TILTS);
+            }
+            // Bats keep flapping on the way, and arrive with wings spread.
+            Sprite::Bat { flap } if own > 0.0 => {
+                let beat = 0.5 + 0.5 * (own * 8.0 * std::f64::consts::PI).cos();
+                *flap = pose(beat, 0.0, 1.0, BAT_FLAPS);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The point a fraction `t` (0 to 1) of the way along a line through `points`.
+fn along(points: &[(f64, f64)], t: f64) -> (f64, f64) {
+    let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+    let total: f64 = points.windows(2).map(|s| length(s[0], s[1])).sum();
+    let mut left = total * t.clamp(0.0, 1.0);
+    for s in points.windows(2) {
+        let l = length(s[0], s[1]);
+        if left <= l && l > 0.0 {
+            let f = left / l;
+            return (
+                s[0].0 + (s[1].0 - s[0].0) * f,
+                s[0].1 + (s[1].1 - s[0].1) * f,
+            );
+        }
+        left -= l;
+    }
+    points[points.len() - 1]
+}
+
+/// Where particle `i` of `n` rests (its centre, in banner units). The droplet
+/// is in the middle, around (210, 62), and the caption below y = 115.
+fn place_of(season: Season, i: usize, n: usize) -> (f64, f64) {
+    use std::f64::consts::{PI, TAU};
+    // Most pictures are two halves, one on each side of the droplet.
+    let half = n.div_ceil(2);
+    let (side, j, m) = if i < half {
+        (-1.0, i, half)
+    } else {
+        (1.0, i - half, n - half)
+    };
+    let f = j as f64 / m.max(1) as f64;
+    match season {
+        // Two snowy fir trees.
+        Season::Christmas => {
+            const TREE: [(f64, f64); 16] = [
+                (0.0, 14.0),
+                (18.0, 42.0),
+                (9.0, 42.0),
+                (29.0, 70.0),
+                (17.0, 70.0),
+                (41.0, 100.0),
+                (6.0, 100.0),
+                (6.0, 114.0),
+                (-6.0, 114.0),
+                (-6.0, 100.0),
+                (-41.0, 100.0),
+                (-17.0, 70.0),
+                (-29.0, 70.0),
+                (-9.0, 42.0),
+                (-18.0, 42.0),
+                (0.0, 14.0),
+            ];
+            let (x, y) = along(&TREE, f);
+            (210.0 + side * 115.0 + x, y)
+        }
+        // Two fireworks: an outer ring and an inner one.
+        Season::NewYear => {
+            let outer = m * 3 / 5;
+            let (r, turn) = if j < outer {
+                (48.0, j as f64 / outer as f64)
+            } else {
+                (25.0, (j - outer) as f64 / (m - outer) as f64 + 0.05)
+            };
+            let a = turn * TAU;
+            (210.0 + side * 112.0 + r * a.cos(), 62.0 + r * a.sin())
+        }
+        // One big heart around the droplet.
+        Season::Valentine => {
+            let t = i as f64 / n as f64 * TAU;
+            let x = 16.0 * t.sin().powi(3);
+            let y =
+                13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+            (210.0 + x * 4.6, 58.0 - y * 3.4)
+        }
+        // A rainbow of shamrocks: two arcs.
+        Season::StPatrick => {
+            let outer = n * 3 / 5;
+            let (rx, ry, turn) = if i < outer {
+                (138.0, 96.0, i as f64 / (outer - 1) as f64)
+            } else {
+                (108.0, 74.0, (i - outer) as f64 / (n - outer - 1) as f64)
+            };
+            let a = PI * (1.0 - turn);
+            (210.0 + rx * a.cos(), 108.0 - ry * a.sin())
+        }
+        // Ripples around the droplet.
+        Season::WaterDay => {
+            let inner = n * 2 / 5;
+            let (rx, ry, turn) = if i < inner {
+                (68.0, 20.0, i as f64 / inner as f64)
+            } else {
+                (132.0, 36.0, (i - inner) as f64 / (n - inner) as f64)
+            };
+            let a = turn * TAU;
+            (210.0 + rx * a.cos(), 86.0 + ry * a.sin())
+        }
+        // Eggs hidden in a row on each side of the caption.
+        Season::Easter => {
+            let x = 18.0 + f * (m as f64 / (m as f64 - 1.0).max(1.0)) * 92.0;
+            let y = if j % 2 == 0 { 138.0 } else { 130.0 };
+            (210.0 + side * (210.0 - x), y)
+        }
+        // The bats line up in two formations.
+        Season::Halloween => {
+            let k = j as f64;
+            (210.0 + side * (150.0 - k * 36.0), 34.0 + k * 22.0)
         }
     }
 }
@@ -676,7 +1051,7 @@ fn draw_bat(c: &mut Canvas, x: f32, y: f32, tilt: f32, s: f32, flap: f32) {
 // ---------- what the droplet wears ----------
 
 /// The season's costume on the droplet in the box `(x0, y0, size, size)`.
-fn accessory(c: &mut Canvas, season: Season, x0: f32, y0: f32, size: f32, phase: f64) {
+fn accessory(c: &mut Canvas, season: Season, x0: f32, y0: f32, size: f32) {
     let (w, h) = (size, size);
     // Heights are measured up from the bottom of the box, as on the Mac.
     let down = |up: f32| y0 + h - up;
@@ -793,10 +1168,10 @@ fn accessory(c: &mut Canvas, season: Season, x0: f32, y0: f32, size: f32, phase:
             );
             c.fill(
                 &oval(
-                    (x0 + 0.325 * w) * S,
-                    down(0.655 * h) * S,
-                    0.018 * w * S,
-                    0.018 * w * S,
+                    (x0 + 0.325 * w) * scale(),
+                    down(0.655 * h) * scale(),
+                    0.018 * w * scale(),
+                    0.018 * w * scale(),
                 ),
                 WHITE,
                 0.6,
@@ -843,25 +1218,8 @@ fn accessory(c: &mut Canvas, season: Season, x0: f32, y0: f32, size: f32, phase:
                 rgb(1.0, 0.8, 0.2),
             );
         }
-        Season::WaterDay => {
-            for (k, (fx, fy, sz)) in [
-                (-0.10f32, 0.80f32, 0.09f32),
-                (1.08, 0.58, 0.11),
-                (0.92, 1.00, 0.07),
-                (0.05, 0.28, 0.06),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let twinkle = 0.55 + 0.45 * (phase * 3.0 + k as f64 * 1.7).sin() as f32;
-                let r = sz * w * twinkle.max(0.3);
-                c.fill(
-                    &place(&sparkle(), x0 + fx * w, down(fy * h), 0.0, r, r),
-                    WHITE,
-                    0.5 + 0.5 * twinkle,
-                );
-            }
-        }
+        // Its twinkles move, so they are part of the weather.
+        Season::WaterDay => {}
         Season::Easter => {
             for (dx, tilt) in [(-0.13f32, 14.0f32), (0.11, -8.0)] {
                 let (ex, ey) = (ax + dx * w, down(0.80 * h + 0.17 * h));
@@ -946,7 +1304,7 @@ fn cool(c: &mut Canvas, x0: f32, y0: f32, size: f32) {
         );
         let r = 1.4 + 1.8 * rnd(i, 4) as f32;
         c.fill(
-            &oval(x * S, y * S, r * S, r * 1.25 * S),
+            &oval(x * scale(), y * scale(), r * scale(), r * 1.25 * scale()),
             WHITE,
             0.75 * fade_in * fade_out,
         );
@@ -1009,7 +1367,7 @@ pub const ABOUT_SIZE: usize = 56;
 /// The droplet alone, as a PNG with a transparent background, for the About
 /// page. `(sx, sy)` squash it (the jelly secret), anchored at the bottom centre.
 pub fn about_drop(sx: f32, sy: f32) -> Vec<u8> {
-    let n = ABOUT_SIZE * S as usize;
+    let n = pixels(ABOUT_SIZE);
     let size = n as f32;
     let outline: Vec<P> = icon::polygon()
         .iter()
@@ -1130,31 +1488,68 @@ mod tests {
     }
 
     #[test]
-    fn banner_is_a_valid_bmp_of_the_right_size() {
-        let bmp = banner(3, 8, false);
+    fn background_is_a_bmp_of_the_banner_size() {
+        let bmp = background();
         assert_eq!(&bmp[..2], b"BM");
         let width = i32::from_le_bytes(bmp[18..22].try_into().unwrap());
         let height = i32::from_le_bytes(bmp[22..26].try_into().unwrap());
         assert_eq!(
             (width, height),
-            ((BANNER_W as f32 * S) as i32, (BANNER_H as f32 * S) as i32)
+            (pixels(BANNER_W) as i32, pixels(BANNER_H) as i32)
         );
     }
 
     #[test]
-    fn repeated_views_share_the_image_until_the_clock_advances() {
-        let first = banner_image(3, 8, false);
-        let again = banner_image(3, 8, false);
+    fn foreground_is_shared_until_the_glasses_change() {
+        let first = foreground_image(3, 8);
+        assert_eq!(&first.as_bytes()[1..4], b"PNG");
+        let again = foreground_image(3, 8);
         assert_eq!(first.as_bytes().as_ptr(), again.as_bytes().as_ptr());
+        let more = foreground_image(4, 8);
+        assert_ne!(first.as_bytes().as_ptr(), more.as_bytes().as_ptr());
+    }
 
-        let more_glasses = banner_image(4, 8, false);
-        assert_ne!(first.as_bytes().as_ptr(), more_glasses.as_bytes().as_ptr());
+    #[test]
+    fn at_rest_every_particle_has_a_place_on_the_banner() {
+        use Season::*;
+        for season in [
+            Christmas, NewYear, Valentine, StPatrick, WaterDay, Easter, Halloween,
+        ] {
+            let mut particles = weather(season, 12.3);
+            let poses: Vec<_> = particles.iter().map(|p| p.sprite.poses()).collect();
+            settle(season, &mut particles, 1.0);
+            for (p, poses) in particles.iter().zip(&poses) {
+                let (x, y) = (p.x + p.side / 2.0, p.y + p.side / 2.0);
+                assert!((0.0..=BANNER_W as f64).contains(&x), "{season:?} x={x}");
+                assert!((0.0..=BANNER_H as f64).contains(&y), "{season:?} y={y}");
+                assert!(poses.contains(&p.sprite), "{season:?} {:?}", p.sprite);
+            }
+        }
+    }
 
-        advance(true);
-        let next_frame = banner_image(4, 8, false);
-        assert_ne!(
-            more_glasses.as_bytes().as_ptr(),
-            next_frame.as_bytes().as_ptr()
-        );
+    #[test]
+    fn a_particle_only_ever_shows_one_of_its_own_poses() {
+        for season in [
+            Season::Christmas,
+            Season::NewYear,
+            Season::Valentine,
+            Season::StPatrick,
+            Season::WaterDay,
+            Season::Easter,
+            Season::Halloween,
+        ] {
+            let first: Vec<_> = weather(season, 0.0)
+                .iter()
+                .map(|p| p.sprite.poses())
+                .collect();
+            for step in 0..400 {
+                for (p, poses) in weather(season, f64::from(step) * 0.173).iter().zip(&first) {
+                    // The same images for the whole animation: none is reloaded.
+                    assert_eq!(&p.sprite.poses(), poses);
+                    assert!(poses.contains(&p.sprite), "{:?}", p.sprite);
+                    assert!(p.side > 0.0 && p.side <= f64::from(p.sprite.side()) * 1.01);
+                }
+            }
+        }
     }
 }

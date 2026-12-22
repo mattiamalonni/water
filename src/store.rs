@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// Everything stored, as one map per column (what the charts consume).
@@ -23,7 +23,13 @@ pub struct Days {
 
 pub struct Store {
     conn: Connection,
+    /// The last `load`, with what it was read at: see `version`.
+    cache: std::cell::RefCell<Option<(Version, Arc<Days>)>>,
 }
+
+/// Changes whenever the data may have: rows written by this connection, and
+/// SQLite's own counter of commits made by any other one.
+type Version = (u64, i64);
 
 /// A failed write must not look like a successful one: flag it and log (once
 /// in a while) so the user can see it in the app's diagnostics/log.
@@ -44,7 +50,12 @@ impl Store {
                  goal      INTEGER
              );",
         )?;
-        Ok(Self { conn })
+        // Another process (the Windows settings window) may be writing.
+        conn.busy_timeout(std::time::Duration::from_secs(2))?;
+        Ok(Self {
+            conn,
+            cache: Default::default(),
+        })
     }
 
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -145,7 +156,28 @@ impl Store {
             .unwrap_or(0) as usize
     }
 
-    pub fn load(&self) -> Days {
+    fn version(&self) -> Version {
+        let others = self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        (self.conn.total_changes(), others)
+    }
+
+    /// Everything stored. Read from disk only when something has changed.
+    pub fn load(&self) -> Arc<Days> {
+        let version = self.version();
+        if let Some((read_at, days)) = self.cache.borrow().as_ref() {
+            if *read_at == version {
+                return days.clone();
+            }
+        }
+        let days = Arc::new(self.read());
+        *self.cache.borrow_mut() = Some((version, days.clone()));
+        days
+    }
+
+    fn read(&self) -> Days {
         let mut days = Days::default();
         let mut statement = match self
             .conn
@@ -259,6 +291,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn load_is_cached_until_something_is_written() {
+        let store = Store::in_memory();
+        let first = store.load();
+        assert!(Arc::ptr_eq(&first, &store.load()));
+        store.add_snooze("2026-12-10", 8);
+        assert_eq!(store.load().snoozed.get("2026-12-10"), Some(&1));
+    }
+
+    #[test]
     fn counters_accumulate_per_day_and_empty_rows_disappear() {
         let store = Store::in_memory();
         store.set_drank("2026-12-10", 8, 8);
@@ -307,6 +348,6 @@ mod tests {
         let store = Store::in_memory();
         store.set_drank("2026-12-10", 3, 8);
         store.erase_all();
-        assert_eq!(store.load(), Days::default());
+        assert_eq!(*store.load(), Days::default());
     }
 }

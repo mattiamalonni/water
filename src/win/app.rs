@@ -1,10 +1,26 @@
-//! The Windows app shell: a WinUI application (windows-reactor) that owns the
-//! tray icon with its menu and the settings window. The countdown thread, the
-//! toasts and the second-launch listener talk to it through `crate::emit`.
+//! The Windows app shell, in two processes built on WinUI (windows-reactor).
+//! The tray one owns the icon, the countdown and the toasts, and never opens a
+//! window. The settings window is `water.exe --settings`: closing it gives all
+//! its memory back. They share `config.json` and the history on disk, and the
+//! window tells the tray about changes over `instance`'s loopback port.
 
 use crate::{UserEvent, config, i18n, notify, settings};
-use std::{cell::RefCell, collections::VecDeque, sync::Mutex};
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetTimer};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    process::{Child, Command},
+    sync::Mutex,
+};
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            AllowSetForegroundWindow, FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow,
+            SetTimer, ShowWindow,
+        },
+    },
+    core::{HSTRING, PCWSTR},
+};
 use windows_reactor::*;
 
 #[derive(Clone)]
@@ -58,7 +74,81 @@ pub fn icon_path() -> String {
     path.to_string_lossy().into_owned()
 }
 
-struct WaterApp;
+/// Take in what the settings window wrote, and apply what needs applying.
+fn sync() {
+    let state = crate::APP.get().unwrap();
+    let (interval, language) = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.refresh();
+        (cfg.interval_secs, cfg.language.clone())
+    };
+    if language != i18n::choice() {
+        i18n::set(&language);
+    }
+    let changed = state.timer.lock().unwrap().interval != interval;
+    if changed {
+        let mut timer = state.timer_mut();
+        timer.interval = interval;
+        timer.remaining = interval;
+    }
+}
+
+/// The settings window's process, while there is one.
+#[derive(Default)]
+struct Settings(Option<Child>);
+
+impl Settings {
+    fn running(&mut self) -> bool {
+        self.0
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    /// Open the window, or bring the open one to the front.
+    fn show(&mut self, welcome: bool) {
+        if self.running() {
+            let title = HSTRING::from(i18n::t().settings_title);
+            unsafe {
+                if let Ok(window) = FindWindowW(PCWSTR::null(), &title) {
+                    if IsIconic(window).as_bool() {
+                        let _ = ShowWindow(window, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(window);
+                }
+            }
+            return;
+        }
+        let spawned = std::env::current_exe().and_then(|exe| {
+            let mut command = Command::new(exe);
+            command.arg("--settings");
+            if welcome {
+                command.arg("--welcome");
+            }
+            command.spawn()
+        });
+        match spawned {
+            Ok(child) => {
+                // The click was ours: pass on the right to come to the front.
+                unsafe {
+                    let _ = AllowSetForegroundWindow(child.id());
+                }
+                self.0 = Some(child);
+            }
+            Err(err) => crate::win_log(&format!("could not open the settings: {err}")),
+        }
+    }
+
+    fn close(&mut self) {
+        // Everything is saved as it is changed: nothing to lose.
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+        }
+    }
+}
+
+struct WaterApp {
+    settings: Settings,
+}
 
 impl Application for WaterApp {
     type Input = ();
@@ -70,21 +160,46 @@ impl Application for WaterApp {
         notify::init();
         crate::instance::listen();
         crate::spawn_timer();
-        let first_run = crate::APP.get().unwrap().config.lock().unwrap().first_run;
-        if first_run {
-            settings::welcome();
-        }
+        let mut settings = Settings::default();
+        let first_run = {
+            let mut cfg = crate::APP.get().unwrap().config.lock().unwrap();
+            if cfg.first_run {
+                // So that the window reads a file, not a blank slate.
+                cfg.save();
+            }
+            cfg.first_run
+        };
         if first_run || std::env::var_os("WATER_OPEN_SETTINGS").is_some() {
-            context.show_window("settings");
+            settings.show(first_run);
         }
-        Self
+        Self { settings }
     }
 
     fn update(&mut self, message: Msg, context: &ApplicationContext<Self>) {
-        let menu = |id: &str| match crate::run_action(id) {
-            crate::After::Quit => context.exit(),
-            crate::After::Settings => context.show_window("settings"),
-            crate::After::Nothing => {}
+        // Before acting on anything: never write over the window's changes.
+        sync();
+        let mut menu = |id: &str| match id {
+            // Requests from the settings window.
+            "reload" => {}
+            "history-erased" => {
+                let state = crate::APP.get().unwrap();
+                state.config.lock().unwrap().pending_reminder = None;
+            }
+            "test-notification" => {
+                let (glasses, sound) = {
+                    let cfg = crate::APP.get().unwrap().config.lock().unwrap();
+                    (cfg.glasses, cfg.sound)
+                };
+                notify::remind(glasses, sound);
+            }
+            _ => match crate::run_action(id) {
+                crate::After::Quit => {
+                    self.settings.close();
+                    context.exit();
+                }
+                crate::After::Settings => self.settings.show(false),
+                crate::After::Nothing => {}
+            },
         };
         match message {
             Msg::Menu(id) | Msg::Event(UserEvent::Menu(id)) => menu(&id),
@@ -141,15 +256,13 @@ impl Application for WaterApp {
         );
         let tooltip = status;
 
-        ApplicationView::new()
-            .window::<settings::SettingsWindow>("settings", ())
-            .notify_icon(
-                "tray",
-                NotifyIcon::new(icon_path())
-                    .tooltip(tooltip)
-                    .on_activate(context.callback(|_: ScreenPoint| Msg::Menu("settings".into())))
-                    .menu(menu),
-            )
+        ApplicationView::new().notify_icon(
+            "tray",
+            NotifyIcon::new(icon_path())
+                .tooltip(tooltip)
+                .on_activate(context.callback(|_: ScreenPoint| Msg::Menu("settings".into())))
+                .menu(menu),
+        )
     }
 }
 
@@ -159,6 +272,38 @@ pub fn run() {
     }
     // Leaving through "Quit": make sure the day's counters are on disk.
     if let Some(state) = crate::APP.get() {
-        state.config.lock().unwrap().save();
+        let mut cfg = state.config.lock().unwrap();
+        cfg.refresh();
+        cfg.save();
+    }
+}
+
+/// The settings process: one window, gone when it is closed.
+struct SettingsApp;
+
+impl Application for SettingsApp {
+    type Input = ();
+    type Message = ();
+
+    fn create(_input: &(), context: &ApplicationContext<Self>) -> Self {
+        context.show_window("settings");
+        Self
+    }
+
+    fn update(&mut self, _message: (), _context: &ApplicationContext<Self>) {}
+
+    fn view(&self, _input: &(), _context: &ApplicationViewContext<Self>) -> ApplicationView {
+        ApplicationView::new().window::<settings::SettingsWindow>("settings", ())
+    }
+}
+
+pub fn run_settings(welcome: bool) {
+    // What the tray would want to know: something changed here.
+    let _ = crate::SINK.set(Box::new(|_| crate::instance::send("reload")));
+    if welcome {
+        settings::welcome();
+    }
+    if let Err(err) = App::run_application::<SettingsApp>(()) {
+        crate::win_log(&format!("the settings could not open: {err:?}"));
     }
 }
