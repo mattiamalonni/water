@@ -169,7 +169,11 @@ impl Application for WaterApp {
             }
             cfg.first_run
         };
-        if first_run || std::env::var_os("WATER_OPEN_SETTINGS").is_some() {
+        crate::autostart::add_flag();
+        // Opening the app shows the settings; starting at login only brings
+        // the icon.
+        let at_login = std::env::args().any(|a| a == crate::autostart::FLAG);
+        if first_run || !at_login {
             settings.show(first_run);
         }
         Self { settings }

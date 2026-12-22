@@ -93,6 +93,11 @@ fn reminders_page_h(slots: usize) -> f64 {
     BOTTOM + SKIP_H + GAP + quiet_height(slots) + GAP + GOAL_H
 }
 
+/// Everything above the page: the chrome and, on first launch, the welcome card.
+fn top_h() -> f64 {
+    CHROME_H + WELCOME_H.with(|h| h.get())
+}
+
 fn page_h(tab: isize) -> f64 {
     match tab {
         TAB_REMINDERS => reminders_page_h(
@@ -122,6 +127,7 @@ type SlotControls = (
 
 struct Fields {
     tab: Retained<NSSegmentedControl>,
+    welcome: Option<Retained<NSBox>>,
     page_settings: Retained<NSView>,
     page_reminders: Retained<NSView>,
     page_history: Retained<NSView>,
@@ -163,6 +169,10 @@ thread_local! {
     /// "Copy diagnostics" button and when it last said "Copied".
     static COPY_BUTTON: RefCell<Option<Retained<NSButton>>> = RefCell::new(None);
     static COPIED_AT: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    /// First launch: show the welcome card until its button is pressed.
+    static WELCOME: Cell<bool> = const { Cell::new(false) };
+    /// Room the card takes, gap included (it depends on the language).
+    static WELCOME_H: Cell<f64> = const { Cell::new(0.0) };
     /// What each row of the language pop-up stands for.
     static LANGUAGE_ROWS: RefCell<Vec<i18n::Entry>> = const { RefCell::new(Vec::new()) };
     static HOVER: Cell<Option<usize>> = const { Cell::new(None) };
@@ -372,6 +382,11 @@ define_class!(
                 .arg("-R")
                 .arg(config::Config::path())
                 .spawn();
+        }
+
+        #[unsafe(method(dismissWelcome:))]
+        fn dismiss_welcome_clicked(&self, _sender: &AnyObject) {
+            dismiss_welcome();
         }
 
         #[unsafe(method(resetCounter:))]
@@ -1090,7 +1105,15 @@ fn show_at(top_left: Option<NSPoint>) {
     let delegate: &ProtocolObject<dyn NSWindowDelegate> = ProtocolObject::from_ref(&*controller);
 
     let tab_index = TAB.with(|t| t.get());
-    let height = CHROME_H + page_h(tab_index);
+    let welcome = WELCOME.with(|w| w.get()).then(|| welcome_card(mtm, target));
+    WELCOME_H.with(|h| {
+        h.set(
+            welcome
+                .as_ref()
+                .map_or(0.0, |card| card.frame().size.height + SECTION_GAP),
+        )
+    });
+    let height = top_h() + page_h(tab_index);
 
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -1195,6 +1218,15 @@ fn show_at(top_left: Option<NSPoint>) {
     tab.setAutoresizingMask(pin_top);
     content.addSubview(&tab);
 
+    if let Some(card) = &welcome {
+        card.setFrameOrigin(NSPoint::new(
+            MARGIN,
+            height - CHROME_H - card.frame().size.height,
+        ));
+        card.setAutoresizingMask(pin_top);
+        content.addSubview(card);
+    }
+
     // ---------- pages ----------
     // Each page hangs from the tab strip (pinned to the top like the header),
     // so when the window grows or shrinks the content stays put and only the
@@ -1203,7 +1235,7 @@ fn show_at(top_left: Option<NSPoint>) {
         let view = NSView::initWithFrame(
             NSView::alloc(mtm),
             NSRect::new(
-                NSPoint::new(0.0, height - CHROME_H - h),
+                NSPoint::new(0.0, height - top_h() - h),
                 NSSize::new(WIDTH, h),
             ),
         );
@@ -1227,6 +1259,7 @@ fn show_at(top_left: Option<NSPoint>) {
     FIELDS.with(|f| {
         *f.borrow_mut() = Some(Fields {
             tab,
+            welcome,
             page_settings,
             page_reminders,
             page_history,
@@ -2212,7 +2245,7 @@ fn apply_tab(animate: bool) {
     TAB.with(|t| t.set(tab));
 
     // Keep the top edge where it is; the header and tabs are pinned to it.
-    let height = CHROME_H + page_h(tab);
+    let height = top_h() + page_h(tab);
     let frame = window.frame();
     if (frame.size.height - height).abs() > 0.5 {
         let new = NSRect::new(
@@ -2464,17 +2497,87 @@ fn update_notification_row() {
     });
 }
 
-/// First launch: say what the app is and what macOS is about to ask.
-#[allow(deprecated)]
-pub fn welcome(mtm: MainThreadMarker) {
+/// First launch: the settings open with a card on top that says what the app
+/// is and what macOS is about to ask. Call before `show`.
+pub fn welcome() {
+    WELCOME.with(|w| w.set(true));
+}
+
+/// The welcome card, as tall as its text needs.
+fn welcome_card(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSBox> {
     let s = i18n::t();
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(s.welcome_title));
-    alert.setInformativeText(&NSString::from_str(s.welcome_body));
-    unsafe { alert.setIcon(Some(&droplet_image(64.0))) };
-    alert.addButtonWithTitle(&NSString::from_str(s.welcome_ok));
-    NSApp(mtm).activateIgnoringOtherApps(true);
-    alert.runModal();
+    let text_w = CARD_W - 2.0 * PAD;
+
+    let body = NSTextField::wrappingLabelWithString(&NSString::from_str(s.welcome_body), mtm);
+    body.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+    body.setSelectable(false);
+    body.setPreferredMaxLayoutWidth(text_w);
+    let body_h = body.fittingSize().height;
+
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(s.welcome_ok),
+            Some(target),
+            Some(sel!(dismissWelcome:)),
+            mtm,
+        )
+    };
+    // Return presses it, and it gets the accent colour.
+    button.setKeyEquivalent(&NSString::from_str("\r"));
+
+    // From the bottom: padding, button, 10, text, 6, title, padding.
+    let body_y = PAD + BUTTON_H + 10.0;
+    let title_y = body_y + body_h + 6.0;
+    let card = card(mtm, MARGIN, 0.0, CARD_W, title_y + 18.0 + PAD);
+    card.setBorderColor(&NSColor::controlAccentColor());
+    let box_ = card.contentView().expect("box content view");
+
+    let title = NSTextField::labelWithString(&NSString::from_str(s.welcome_title), mtm);
+    title.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe {
+        NSFontWeightSemibold
+    })));
+    title.setFrame(NSRect::new(
+        NSPoint::new(PAD, title_y),
+        NSSize::new(text_w, 18.0),
+    ));
+    box_.addSubview(&title);
+
+    body.setFrame(NSRect::new(
+        NSPoint::new(PAD, body_y),
+        NSSize::new(text_w, body_h),
+    ));
+    box_.addSubview(&body);
+
+    box_.addSubview(&button);
+    place_left(&button, PAD, PAD + BUTTON_H / 2.0);
+    card
+}
+
+/// Remove the card, move the pages up and shrink the window to match.
+fn dismiss_welcome() {
+    WELCOME.with(|w| w.set(false));
+    let freed = WELCOME_H.with(|h| h.replace(0.0));
+    FIELDS.with(|holder| {
+        let mut holder = holder.borrow_mut();
+        let Some(fields) = holder.as_mut() else {
+            return;
+        };
+        if let Some(card) = fields.welcome.take() {
+            card.removeFromSuperview();
+            // The clicked button lives in it: keep it alive past this action.
+            RETIRED_VIEWS.with(|r| r.borrow_mut().push(Retained::into_super(card)));
+        }
+        for page in [
+            &fields.page_settings,
+            &fields.page_reminders,
+            &fields.page_history,
+            &fields.page_about,
+        ] {
+            let origin = page.frame().origin;
+            page.setFrameOrigin(NSPoint::new(origin.x, origin.y + freed));
+        }
+    });
+    apply_tab(true);
 }
 
 thread_local! {
@@ -2696,7 +2799,7 @@ fn rebuild_reminders() {
     let page = NSView::initWithFrame(
         NSView::alloc(mtm),
         NSRect::new(
-            NSPoint::new(0.0, current_height - CHROME_H - page_height),
+            NSPoint::new(0.0, current_height - top_h() - page_height),
             NSSize::new(WIDTH, page_height),
         ),
     );

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Opening the app now always shows the settings; starting at login only brings the icon (macOS and Windows).
+- macOS: the first-launch welcome is a card inside the settings window, as on Windows, instead of a separate dialog.
+
 ## 0.5.0
 
 - Windows: a reminder that times out into the notification center is no longer counted as dismissed right away; its buttons still work, and older reminders are cleared when a new one arrives.

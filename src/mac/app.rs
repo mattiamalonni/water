@@ -74,11 +74,13 @@ pub fn run() {
                     }
                 }
             }
+            // Read now: the launch event is gone once this handler returns.
+            let at_login = autostart::launched_at_login();
             // First launch: explain before the system asks for notification access.
             if APP.get().unwrap().config.lock().unwrap().first_run {
-                settings::welcome(mtm);
-                #[cfg(windows)]
                 settings::welcome();
+                // Written now, so it is shown once even if Water never quits cleanly.
+                APP.get().unwrap().config.lock().unwrap().save();
             }
             notify::init(mtm);
             #[cfg(windows)]
@@ -160,6 +162,11 @@ pub fn run() {
                 quit,
             });
             sync_ui(ui.as_ref());
+            // Opening the app shows the settings; starting at login only
+            // brings the icon.
+            if !at_login {
+                settings::show();
+            }
         }
 
         match event {
