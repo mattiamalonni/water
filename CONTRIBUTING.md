@@ -28,6 +28,8 @@ Thanks for looking! Water is a small native macOS and Windows app (Rust). Before
 - `scripts/build-app-macos.sh` — `Water.app` (ad-hoc signed, for your own Mac). Renders the app icon from the code.
 - `scripts/release-macos.sh` — also the styled `dist/Water-<version>.dmg` (background drawn by the app, laid out by `scripts/dmg-settings-macos.py`), a zip and `SHA256SUMS`.
 - `scripts/screenshots-macos.sh` — regenerates `docs/` (README pictures and icon) from a throw-away demo config; your own data is never used.
+- `scripts/screenshots-windows.ps1` — the same for the Windows pictures (`docs/screenshots/windows-*.png`); run at 100% scaling.
+- `scripts/readme-tide.ps1` — rebuilds the README animation (`docs/tide-*.svg`) from both sets of pictures: run it after either script.
 - `scripts/release-windows.ps1` — Windows installer (from `scripts/installer-windows.iss`) and portable zip.
 - `assets/icon-windows.ico` — icon embedded in `water.exe` and used by the installer.
 

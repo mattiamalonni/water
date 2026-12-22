@@ -17,18 +17,8 @@ Native on macOS and Windows, written in Rust. No network, no accounts, no tracki
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reminders-dark.png">
-  <img src="docs/screenshots/reminders-light.png" width="270" alt="Reminders tab: daily goal, quiet hours, skip rules">
-</picture>
-&nbsp;
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/history-dark.png">
-  <img src="docs/screenshots/history-light.png" width="270" alt="History tab: stacked chart of glasses, snoozes and dismissals">
-</picture>
-&nbsp;
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png">
-  <img src="docs/screenshots/settings-light.png" width="270" alt="Settings tab: frequency, general options, notifications">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tide-dark.svg">
+  <img src="docs/tide-light.svg" width="760" alt="Water's settings window on macOS: a tide rises over it and turns it into the Windows 11 one">
 </picture>
 
 </div>
@@ -67,7 +57,7 @@ Water needs **macOS 13 or later** (Apple silicon).
 
 ### Windows (preview)
 
-Download `Water-<version>-windows-x64.exe` (installer, no administrator rights needed) or the `.zip` from the latest release. Water lives in the system tray (the icon may be tucked under the **^** arrow; click it to open the settings, right-click for the menu, and the tooltip shows today's count). The settings window is a native Windows 11 (WinUI 3) window with the same four tabs as on the Mac, and reminders are Windows notifications with the same three buttons. Everything ships in the installer, including the Windows App Runtime, so there is nothing else to install. Same history, goal, quiet hours, 11 languages and easter eggs; the "menu bar icon" and "Dock" options options are Mac-only. The installer is not signed, so SmartScreen asks for confirmation (*More info → Run anyway*).
+Download `Water-<version>-windows-x64.exe` (installer, no administrator rights needed) or the `.zip` from the latest release. Water lives in the system tray (the icon may be tucked under the **^** arrow; click it to open the settings, right-click for the menu, and the tooltip shows today's count). The settings window is a native Windows 11 (WinUI 3) window with the same four tabs as on the Mac, and reminders are Windows notifications with the same three buttons. Everything ships in the installer, including the Windows App Runtime, so there is nothing else to install. Same history, goal, quiet hours, 11 languages and easter eggs; the "menu bar icon" and "Dock" options are Mac-only. The installer is not signed, so SmartScreen asks for confirmation (*More info → Run anyway*).
 
 ## Privacy
 

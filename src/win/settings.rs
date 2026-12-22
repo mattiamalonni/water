@@ -357,6 +357,7 @@ impl Component for SettingsWindow {
                     ..WindowConstraints::default()
                 })
                 .maximizable(false)
+                .theme(theme())
                 .backdrop(SystemBackdrop::Mica)
                 .icon(crate::win_app::icon_path()),
         );
@@ -551,6 +552,15 @@ fn switch(on: bool, callback: impl IntoPayloadCallback<bool>) -> ToggleSwitch {
         .on_content("")
         .off_content("")
         .on_toggled(callback)
+}
+
+/// The system's light or dark, unless `WATER_THEME` picks one (screenshots).
+fn theme() -> WindowTheme {
+    match std::env::var("WATER_THEME").as_deref() {
+        Ok("light") => WindowTheme::Light,
+        Ok("dark") => WindowTheme::Dark,
+        _ => WindowTheme::System,
+    }
 }
 
 /// The tallest window that still fits the primary screen, above the taskbar.

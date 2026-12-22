@@ -138,6 +138,12 @@ impl Default for Config {
 
 impl Config {
     pub fn path() -> PathBuf {
+        // For screenshots on Windows, where the config folder can't be moved
+        // through the environment the way `HOME` moves it on a Mac.
+        #[cfg(windows)]
+        if let Some(dir) = std::env::var_os("WATER_DATA_DIR") {
+            return PathBuf::from(dir).join("config.json");
+        }
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("water")
