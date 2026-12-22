@@ -3,6 +3,7 @@
 
 use crate::i18n;
 use tauri_winrt_notification::{Duration, Sound, Toast, ToastDismissalReason};
+use windows::{UI::Notifications::ToastNotificationManager, core::HSTRING};
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 /// Identity the toasts are shown under (the name in the corner of each toast).
@@ -19,8 +20,13 @@ pub fn refresh_status() {}
 /// Button titles are read from the language each time a toast is built.
 pub fn register_categories() {}
 
-/// Toasts live in the Action Center; there's nothing to clean up on our side.
-pub fn clear_delivered() {}
+/// Remove our older toasts from the notification center, so only the newest
+/// reminder is left there to answer.
+pub fn clear_delivered() {
+    // Failing only means an old toast stays around.
+    let _ = ToastNotificationManager::History()
+        .and_then(|history| history.ClearWithId(&HSTRING::from(APP_ID)));
+}
 
 pub fn init() {
     // Without a registered identity Windows would label the toasts with
@@ -28,6 +34,7 @@ pub fn init() {
     let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
     if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path) {
         let _ = key.set_value("DisplayName", &"Water");
+        let _ = key.set_value("IconUri", &crate::win_app::icon_path());
     }
 }
 
@@ -74,10 +81,11 @@ fn show(title: &str, body: &str, sound: bool, with_actions: bool) {
                 );
                 Ok(())
             })
-            // Swiped away or timed out. (Hidden by the app is our own
-            // clean-up and not an answer.)
+            // Closed by the user. A timeout only moves the toast to the
+            // notification center, where its buttons still work: if nobody
+            // answers, the next reminder counts it as dismissed.
             .on_dismissed(|reason| {
-                if !matches!(reason, Some(ToastDismissalReason::ApplicationHidden)) {
+                if matches!(reason, Some(ToastDismissalReason::UserCanceled)) {
                     crate::menu_action("dismiss");
                 }
                 Ok(())

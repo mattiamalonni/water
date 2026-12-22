@@ -34,5 +34,14 @@ Source: "..\dist\stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\Water"; Filename: "{app}\water.exe"
 
+[Registry]
+; Written by the app itself; only listed here so that uninstalling removes them.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Water"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\com.mattiamalonni.water"; Flags: uninsdeletekey dontcreatekey
+
+[UninstallRun]
+; The tray app has no window to ask politely, and its files are locked while it runs.
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM water.exe /F"; Flags: runhidden; RunOnceId: "StopWater"
+
 [Run]
 Filename: "{app}\water.exe"; Description: "Start Water"; Flags: nowait postinstall skipifsilent

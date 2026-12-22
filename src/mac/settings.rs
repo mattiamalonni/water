@@ -400,6 +400,13 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             draw_header(self.bounds());
+            // Hovering the droplet says what the decorations are celebrating;
+            // the season can change while the window is open.
+            if let Some(hover) = self.subviews().firstObject() {
+                let greeting = crate::festive::season()
+                    .map(|s| NSString::from_str(i18n::t().season_greetings[s as usize]));
+                hover.setToolTip(greeting.as_deref());
+            }
         }
 
         // Easter egg: in a season, a click makes the weather pick up.
@@ -1122,6 +1129,16 @@ fn show_at(top_left: Option<NSPoint>) {
                 NSSize::new(WIDTH, HEADER_H),
             )]
         };
+        // An empty view over the droplet (see `draw_header`) to carry the
+        // tooltip; clicks on it go on to the header.
+        let hover = NSView::initWithFrame(
+            mtm.alloc::<NSView>(),
+            NSRect::new(
+                NSPoint::new(WIDTH / 2.0 - 40.0, 62.0),
+                NSSize::new(80.0, HEADER_H - 68.0),
+            ),
+        );
+        view.addSubview(&hover);
         Retained::into_super(view)
     };
     header.setAutoresizingMask(pin_top);

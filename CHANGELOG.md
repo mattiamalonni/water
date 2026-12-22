@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Windows: a reminder that times out into the notification center is no longer counted as dismissed right away; its buttons still work, and older reminders are cleared when a new one arrives.
+- Windows: the settings window is now its own process, so closing it gives its memory back to the system.
+- Windows: less CPU with the settings open on a seasonal day (the weather is moved around instead of redrawn), and the animation holds still while the window is behind others.
+- The history is read from disk only when it has changed (macOS and Windows).
+- In a season, hovering the droplet says what is being celebrated (macOS and Windows).
+- Windows: after ten seconds the seasonal weather gathers into a picture (fir trees, fireworks, a heart, a rainbow, ripples, hidden eggs, bats in formation) and rests there, using next to no CPU; a click on the banner sets it flying again.
+- Windows: the history chart is no longer cut off on the right, and the window is tall enough for each tab (within the screen).
+- Windows: notifications carry the Water icon; uninstalling also removes the login item.
+
 ## 0.4.0
 
 - **Removed meeting detection.** The "skip during meetings" option (camera and calendar) is gone, along with the calendar permission and the EventKit dependency. Skipping while you are away (screen locked or idle) stays. An old `skip_in_meetings` entry in `config.json` is ignored.

@@ -76,8 +76,24 @@ pub fn listen() {
 #[cfg(windows)]
 const PORT: u16 = 47_911;
 
+/// What one Water can ask the running one: the wire word and the menu action.
+#[cfg(windows)]
+const REQUESTS: [(&str, &str); 4] = [
+    ("show-settings", "settings"),
+    // From the settings window, which is a process of its own.
+    ("reload", "reload"),
+    ("history-erased", "history-erased"),
+    ("test-notification", "test-notification"),
+];
+
 #[cfg(windows)]
 fn ask_running_copy_to_show_settings() {
+    send("show-settings");
+}
+
+/// Hand a request to the running tray process.
+#[cfg(windows)]
+pub fn send(request: &str) {
     // The running copy may not be listening yet (it is still starting up):
     // ping until it acknowledges, for about two seconds.
     let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", 0)) else {
@@ -87,7 +103,7 @@ fn ask_running_copy_to_show_settings() {
     let mut ack = [0u8; 8];
     for _ in 0..8 {
         if socket
-            .send_to(b"show-settings", ("127.0.0.1", PORT))
+            .send_to(request.as_bytes(), ("127.0.0.1", PORT))
             .is_err()
         {
             return;
@@ -107,9 +123,12 @@ pub fn listen() {
     std::thread::spawn(move || {
         let mut buf = [0u8; 32];
         while let Ok((n, from)) = socket.recv_from(&mut buf) {
-            if &buf[..n] == b"show-settings" {
+            let request = REQUESTS
+                .iter()
+                .find(|(word, _)| word.as_bytes() == &buf[..n]);
+            if let Some((_, action)) = request {
                 let _ = socket.send_to(b"ok", from);
-                crate::menu_action("settings");
+                crate::menu_action(action);
             }
         }
     });
