@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Windows: a reminder that times out into the notification center is no longer counted as dismissed right away; its buttons still work, and older reminders are cleared when a new one arrives.
 - Windows: the settings window is now its own process, so closing it gives its memory back to the system.
