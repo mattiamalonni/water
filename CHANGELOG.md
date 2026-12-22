@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - Opening the app now always shows the settings; starting at login only brings the icon (macOS and Windows).
 - macOS: the first-launch welcome is a card inside the settings window, as on Windows, instead of a separate dialog.
